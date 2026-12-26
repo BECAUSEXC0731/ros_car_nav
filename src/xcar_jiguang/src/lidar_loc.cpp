@@ -1,18 +1,5 @@
-// 纯激光地图匹配定位节点（ROS2 Humble）—— 替代 Nav2 的 AMCL
-//
-// 算法来源：jie_ware/lidar_loc（ROS1 catkin，作者 Zhang Wanjie），移植到 ROS2 并修正：
-//   1. ROS1 → ROS2：ros::NodeHandle → rclcpp、tf2 API、QoS、参数声明
-//   2. 修正原实现的几何不一致：原代码把激光点 y 取反后，又用 `lidar_y - rotated_y`
-//      做匹配，等价于把"旋转引起的位置耦合"镜像了一次。yaw=0 时正确，yaw 越大
-//      匹配点越偏，旋转过程中会越跑越歪。这里统一用标准刚体变换：
-//          x_map = cos(yaw) * x_base - sin(yaw) * y_base + X
-//          y_map = sin(yaw) * x_base + cos(yaw) * y_base + Y
-//   3. 梯度场由"逐障碍物贴 101x101 掩模取 max"（O(障碍数×101²)）改为
-//      一次 distanceTransform（O(W·H)），结果等价、地图加载快一个量级
-//   4. 增加工程健壮性：迭代上限、单帧最大修正量、匹配质量门槛、粗搜索全局重定位、
-//      位姿话题输出、参数化
-//
-// 位姿约定：pose_* 表示 base_frame 在 map 坐标系下的位姿，与 AMCL 一致。
+// ROS 2 激光定位，移植自 Zhang Wanjie 的 jie_ware/lidar_loc。
+// pose_* 表示车体在 map 中的位姿，里程计提供两次匹配之间的运动增量。
 
 #include <algorithm>
 #include <chrono>
@@ -61,7 +48,6 @@ double normalizeAngle(double a)
   return a;
 }
 
-// 一个候选位姿及其匹配得分
 struct PoseCandidate
 {
   double score;
@@ -81,11 +67,13 @@ public:
     setupTf();
     setupCommunication();
 
+    const std::string & match_topic =
+      use_deskewed_scan_ ? scan_cloud_topic_ : scan_topic_;
     RCLCPP_INFO(
       get_logger(),
       "lidar_loc 启动：%s → %s（base=%s, odom=%s, 匹配话题=%s, TF=%s）",
-      scan_topic_.c_str(), global_frame_.c_str(), base_frame_.c_str(),
-      odom_frame_.c_str(), scan_topic_.c_str(), publish_tf_ ? "开启" : "关闭");
+      match_topic.c_str(), global_frame_.c_str(), base_frame_.c_str(),
+      odom_frame_.c_str(), match_topic.c_str(), publish_tf_ ? "开启" : "关闭");
     if (!laser_frame_.empty()) {
       RCLCPP_INFO(get_logger(), "激光坐标系强制指定为 %s（忽略 scan.header.frame_id）",
         laser_frame_.c_str());
@@ -93,7 +81,6 @@ public:
   }
 
 private:
-  // ---------------------------------------------------------------- 参数
   void declareParameters()
   {
     base_frame_ = declare_parameter<std::string>("base_frame", "base_footprint");
@@ -101,8 +88,6 @@ private:
     global_frame_ = declare_parameter<std::string>("global_frame", "map");
     laser_frame_ = declare_parameter<std::string>("laser_frame", "");
     scan_topic_ = declare_parameter<std::string>("scan_topic", "scan_ts");
-    // 去畸变点云（scan_deskew 输出，激光系）：旋转/移动时单时间戳的 LaserScan
-    // 会被“糊”开，匹配跟着变噪。改用去畸变点云能显著压低移动时的位姿抖动。
     scan_cloud_topic_ = declare_parameter<std::string>("scan_cloud_topic", "scan_cloud");
     use_deskewed_scan_ = declare_parameter<bool>("use_deskewed_scan", true);
     map_topic_ = declare_parameter<std::string>("map_topic", "map");
@@ -110,24 +95,19 @@ private:
     publish_tf_ = declare_parameter<bool>("publish_tf", true);
     tf_rate_ = declare_parameter<double>("tf_rate", 30.0);
 
-    // 初始位姿
     set_initial_pose_ = declare_parameter<bool>("set_initial_pose", true);
     init_x_ = declare_parameter<double>("initial_pose.x", 0.0);
     init_y_ = declare_parameter<double>("initial_pose.y", 0.0);
     init_yaw_ = declare_parameter<double>("initial_pose.yaw", 0.0);
 
-    // 粗搜索全局重定位（没有初始位姿时用）
+    // 无初始位姿时才尝试全局搜索。
     global_relocalize_ = declare_parameter<bool>("global_relocalize", true);
     global_search_step_ = declare_parameter<double>("global_search_step", 0.30);
-    global_yaw_step_ = declare_parameter<double>("global_yaw_step", 0.2618);  // 15°
+    global_yaw_step_ = declare_parameter<double>("global_yaw_step", 0.2618);  // 约 15°
     global_max_points_ = declare_parameter<int>("global_max_points", 120);
     global_candidates_ = declare_parameter<int>("global_candidates", 5);
     ambiguity_tolerance_ = declare_parameter<double>("ambiguity_tolerance", 0.01);
 
-    // 匹配器
-    // 评分场是“到最近障碍物距离”的高斯函数：field = 255*exp(-d²/(2σ²))，
-    // 超过 gradient_radius 记 0。σ 越小峰越尖，匹配越精确、抗抖动越强；
-    // 太大（如 2.5m 的线性渐变）会让得分面变平，静止时位姿在相邻像素/角度间来回跳。
     field_sigma_ = declare_parameter<double>("field_sigma", 0.30);
     gradient_radius_ = declare_parameter<double>("gradient_radius", 1.0);
     search_step_ratio_ = declare_parameter<double>("search_step_ratio", 1.0);
@@ -145,22 +125,23 @@ private:
     max_scan_points_ = declare_parameter<int>("max_scan_points", 360);
     log_period_ = declare_parameter<double>("log_period", 5.0);
 
-    // 重定位（点选初值 / 粗搜索）后主动清空两个代价地图：
-    // 旧位姿下标记的障碍会被留在滚动窗口里，而被墙挡住的区域永远没有射线去清除，
-    // 表现为局部代价地图里“擦不掉的一大块”。
+    // 重定位后，旧位姿下的障碍标记可能已被遮挡，无法靠射线清除。
     clear_costmaps_ = declare_parameter<bool>("clear_costmaps_on_relocalize", true);
     global_clear_service_ = declare_parameter<std::string>(
-      "global_clear_service", "/global_costmap/clear_entirely_global_costmap");
+      "global_clear_service", "global_costmap/clear_entirely_global_costmap");
     local_clear_service_ = declare_parameter<std::string>(
-      "local_clear_service", "/local_costmap/clear_entirely_local_costmap");
-    // 静止（位姿稳定）超过这么多秒就自动清空一次代价地图。0 = 关闭。
-    // 为什么需要：局部代价地图是滚动窗口，会把“走过的地方看到过的障碍”留着，
-    // 被墙挡住的区域没有射线去清除，于是屏幕上一直留着一大块。停车后自动清理
-    // 可以当作“重新看一遍”——清掉后下一帧激光会把真正看得见的障碍重新标回来。
+      "local_clear_service", "local_costmap/clear_entirely_local_costmap");
     clear_when_still_sec_ = declare_parameter<double>("clear_costmaps_when_still_sec", 0.0);
+
+    // 静止保持：里程计在一段时间内几乎不动时冻结匹配位姿，避免长时间静止
+    // 被雷达噪声或走廊等弱可观测方向带着缓慢漂移。0 表示关闭。
+    stationary_hold_sec_ = declare_parameter<double>("stationary_hold_sec", 0.0);
+    stationary_move_trans_ = declare_parameter<double>("stationary_move_trans", 0.01);
+    stationary_move_yaw_ = declare_parameter<double>("stationary_move_yaw", 0.02);
+    stationary_wake_trans_ = declare_parameter<double>("stationary_wake_trans", 0.10);
+    stationary_wake_yaw_ = declare_parameter<double>("stationary_wake_yaw", 0.0873);
   }
 
-  // ---------------------------------------------------------------- 通信
   void setupTf()
   {
     tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
@@ -172,13 +153,11 @@ private:
   {
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(pose_topic_, 10);
 
-    // map_server 用 transient_local 发布地图，这里必须匹配，否则晚启动拿不到
+    // 使用 transient_local 接收订阅前已发布的地图。
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
       map_topic_, rclcpp::QoS(1).transient_local().reliable(),
       std::bind(&LidarLoc::mapCallback, this, std::placeholders::_1));
 
-    // 激光：默认用去畸变点云（scan_deskew 输出），可切回 LaserScan（use_deskewed_scan=false）
-    // 两者都用 sensor_data QoS(BEST_EFFORT)，与发布端一致
     if (use_deskewed_scan_) {
       scan_cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
         scan_cloud_topic_, rclcpp::SensorDataQoS(),
@@ -189,7 +168,6 @@ private:
         std::bind(&LidarLoc::scanCallback, this, std::placeholders::_1));
     }
 
-    // RViz 的 "2D Pose Estimate" 按钮
     initial_pose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       "initialpose", 10,
       std::bind(&LidarLoc::initialPoseCallback, this, std::placeholders::_1));
@@ -203,8 +181,7 @@ private:
     }
   }
 
-  // 重定位后清空代价地图。Nav2 的两个 costmap 都提供 clear_entirely_* 服务，
-  // 没起来（服务不可用）时静默跳过。
+  // Nav2 可能尚未启动，只向已就绪的服务发送清图请求。
   void clearCostmaps(const char * reason)
   {
     if (!clear_costmaps_) {
@@ -219,7 +196,6 @@ private:
     RCLCPP_INFO(get_logger(), "已请求清空代价地图（%s）", reason);
   }
 
-  // ---------------------------------------------------------------- 地图
   void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
   {
     map_msg_ = *msg;
@@ -249,7 +225,7 @@ private:
     }
   }
 
-  // 把整张地图裁到障碍物包围盒（外扩梯度半径），并生成"到最近障碍物距离"的渐变场
+  // 将障碍物包围盒按 gradient_radius 外扩，再构建似然场。
   bool buildSearchField()
   {
     const int w = static_cast<int>(map_msg_.info.width);
@@ -259,7 +235,7 @@ private:
       return false;
     }
 
-    // 1) 占据格子二值图（255 = 障碍）；同时求包围盒
+    // 仅将完全占据的栅格作为匹配目标。
     cv::Mat occupied = cv::Mat::zeros(h, w, CV_8UC1);
     int xmin = w, xmax = -1, ymin = h, ymax = -1;
     for (int row = 0; row < h; ++row) {
@@ -280,7 +256,6 @@ private:
       return false;
     }
 
-    // 2) 裁剪（外扩梯度半径，保证边界处的点也能被评分）
     const int margin = std::max(1, static_cast<int>(std::lround(gradient_radius_ / resolution_)));
     const int x0 = std::max(0, xmin - margin);
     const int y0 = std::max(0, ymin - margin);
@@ -289,21 +264,18 @@ private:
     const int cw = x1 - x0 + 1;
     const int ch = y1 - y0 + 1;
 
-    roi_x_ = x0;  // 裁剪窗口在整张地图里的像素偏移
+    roi_x_ = x0;  // 裁剪窗口在原地图中的栅格偏移
     roi_y_ = y0;
 
     cv::Mat occ_crop = occupied(cv::Rect(x0, y0, cw, ch)).clone();
 
-    // 3) 距离变换：障碍=0，其它=255 → 每个像素到最近障碍的像素距离
+    // 距离变换以零像素为目标，先将障碍掩码取反。
     cv::Mat free_space;
     cv::bitwise_not(occ_crop, free_space);
     cv::Mat dist;
     cv::distanceTransform(free_space, dist, cv::DIST_L2, 3);
 
-    // 4) 渐变场：高斯似然场 field = 255*exp(-d²/(2σ²))，超过半径记 0。
-    //    要点：必须是“离墙越远迅速降为 0”的尖峰。原来那种 2.5m 线性渐变在
-    //    小房间里整个得分面几乎是平的（场均值 200/255），静止时匹配结果会在
-    //    相邻像素/角度间来回跳，RViz 里就是高频抖动、代价地图上是一片噪点。
+    // 距离和标准差统一换算成像素，截断半径不小于一个标准差。
     const double sigma_px = std::max(1e-3, field_sigma_ / resolution_);
     const double radius_px = std::max(sigma_px, gradient_radius_ / resolution_);
     cv::Mat field(ch, cw, CV_8UC1);
@@ -325,7 +297,6 @@ private:
     return true;
   }
 
-  // ---------------------------------------------------------------- 位姿设置
   void setPose(double x, double y, double yaw, const char * reason)
   {
     pose_x_ = x;
@@ -333,9 +304,17 @@ private:
     pose_yaw_ = normalizeAngle(yaw);
     pose_initialized_ = true;
     matched_scans_ = 0;
-    // 位姿被外部改写（初值 / 2D Pose Estimate / 全局重定位）后，里程计参考要作废，
-    // 否则下一次会拿"旧位姿 + 这段里程计"去做预测
+    // 重设位姿后丢弃旧里程计参考，避免重复累计运动。
     have_odom_ref_ = false;
+    // 重置静止保持和静止清图计时，避免沿用重定位前的状态。
+    still_odom_time_ = 0.0;
+    have_still_anchor_ = false;
+    have_last_scan_sec_ = false;
+    still_x_ = pose_x_;
+    still_y_ = pose_y_;
+    still_yaw_ = pose_yaw_;
+    still_since_ = now();
+    cleared_while_still_ = false;
     RCLCPP_INFO(
       get_logger(), "初始化位姿（%s）：x=%.3f y=%.3f yaw=%.1f°",
       reason, pose_x_, pose_y_, pose_yaw_ / kDeg2Rad);
@@ -359,8 +338,7 @@ private:
     clearCostmaps("手工重定位");
   }
 
-  // ---------------------------------------------------------------- 激光
-  // 查 laser -> base 的静态变换，并判断雷达是否倒装（roll≈180°）
+  // 雷达到车体的外参固定，两种输入共用倒装判定。
   bool lookupLaserToBase(const std::string & frame, tf2::Transform & laser_to_base, bool & inverted)
   {
     if (frame.empty()) {
@@ -371,7 +349,6 @@ private:
 
     geometry_msgs::msg::TransformStamped tf_msg;
     try {
-      // 用最新可用变换（激光是 z=0 的 2D 扫描，静态 TF 即可）
       tf_msg = tf_buffer_->lookupTransform(
         base_frame_, frame, tf2::TimePointZero, tf2::durationFromSec(0.1));
     } catch (const tf2::TransformException & ex) {
@@ -381,7 +358,7 @@ private:
       return false;
     }
 
-    // 倒装雷达（roll≈180°）：点的 x/y 取反，与原实现一致
+    // 倒装时，两条输入路径都在车体系中反转 x、y。
     tf2::Quaternion q_lidar;
     tf2::fromMsg(tf_msg.transform.rotation, q_lidar);
     double roll = 0.0, pitch = 0.0, yaw = 0.0;
@@ -395,7 +372,6 @@ private:
     return true;
   }
 
-  // 把一帧激光从激光坐标系变到 base 坐标系（单位：米）
   bool scanToBase(
     const sensor_msgs::msg::LaserScan::SharedPtr & msg,
     std::vector<cv::Point2f> & pts)
@@ -429,8 +405,7 @@ private:
     return !pts.empty();
   }
 
-  // 把去畸变点云（激光系，scan_deskew 输出）变到 base 坐标系。点云里的点已经是
-  // “扫描中点时刻”的激光坐标，这里只做 laser->base 的静态变换，不再从 ranges 反算。
+  // 点云已补偿到扫描中点，只需应用静态外参。
   bool cloudToBase(
     const sensor_msgs::msg::PointCloud2::SharedPtr & msg,
     std::vector<cv::Point2f> & pts)
@@ -465,9 +440,7 @@ private:
     return !pts.empty();
   }
 
-  // 位姿 (x, y, yaw) 下，所有激光点在似然场里的取值之和（越大越贴合地图）。
-  // 用双线性插值而不是“取最近像素”：最近像素采样会把目标函数变成 5cm 一级的台阶，
-  // 细步长搜不到梯度，静止时位姿只能在相邻格之间随机走（实测 yaw 会持续游走）。
+  // 累加各点在似然场中的得分。双线性插值让小于一格的位姿变化也能改变得分。
   double scorePose(const std::vector<cv::Point2f> & pts, double x, double y, double yaw) const
   {
     if (map_field_.empty() || pts.empty()) {
@@ -481,7 +454,6 @@ private:
 
     double sum = 0.0;
     for (const auto & p : pts) {
-      // base → map（标准刚体变换）
       const double xm = c * static_cast<double>(p.x) - s * static_cast<double>(p.y) + x;
       const double ym = s * static_cast<double>(p.x) + c * static_cast<double>(p.y) + y;
       const double fc = (xm - origin_x_) * inv_res - static_cast<double>(roi_x_);
@@ -503,7 +475,7 @@ private:
     return sum;
   }
 
-  // 爬山式搜索：每次在 5 个平移候选 × 3 个朝向候选里挑最优，直到不再改善
+  // 每轮组合 5 个平移和 3 个朝向，得分不再提高时停止。
   double hillClimb(
     const std::vector<cv::Point2f> & pts, double & x, double & y, double & yaw,
     double step, double yaw_step, int max_iters) const
@@ -529,7 +501,6 @@ private:
           }
         }
       }
-      // 15 个候选都不比当前好（含原地不动这个候选）→ 收敛
       if (best_dx == 0.0 && best_dy == 0.0 && best_dyaw == 0.0) {
         break;
       }
@@ -541,10 +512,7 @@ private:
     return best;
   }
 
-  // 两段式爬山：先用参数步长（默认 5cm / 1°）大范围收敛，
-  // 再用 refine_ratio 倍的细步长（默认 1cm / 0.2°）精修。
-  // 精修是为了消除“整像素/整度”的量化台阶——否则静止时匹配结果会在相邻格/相邻角度之间
-  // 来回跳（实测表现为 RViz 里机器人高频抖动、yaw 在 170.1°/171.1° 之间刷）。
+  // 先用粗步长收敛，再同时缩小平移和旋转步长以减小量化误差。
   void matchScan(
     const std::vector<cv::Point2f> & pts,
     double & x, double & y, double & yaw, double & quality) const
@@ -562,12 +530,7 @@ private:
     quality = pts.empty() ? 0.0 : best / (255.0 * static_cast<double>(pts.size()));
   }
 
-  // 粗搜索全局重定位：在整个地图上按 global_search_step × global_yaw_step 枚举，
-  // 再对空间上互不相同的 Top-K 候选逐个做完整爬山复核。
-  //
-  // 为什么不只取粗搜索的第一名：本算法的得分是"激光点到最近障碍的距离"，
-  // 在对称/近似对称的房间里，180° 镜像位姿的粗得分经常只差零点几 %，
-  // 一次 0.3m/15° 的粗搜索挑错就会整体反了。多复核几个候选能显著降低这种错误。
+  // 对称场景中不同位姿的得分可能接近，粗搜后用完整输入复核多个候选。
   bool globalRelocalize(const std::vector<cv::Point2f> & pts)
   {
     if (map_field_.empty() || pts.empty()) {
@@ -603,7 +566,7 @@ private:
       candidates.begin(), candidates.end(),
       [](const PoseCandidate & a, const PoseCandidate & b) {return a.score > b.score;});
 
-    // 空间上互不相同（>0.5m 或 >30°）的前 K 个候选
+    // 排除位置和朝向都接近的重复候选，避免集中在同一个局部最优解。
     std::vector<PoseCandidate> picked;
     for (const auto & c : candidates) {
       bool distinct = true;
@@ -642,7 +605,7 @@ private:
       return false;
     }
 
-    // 歧义检测：两个相差很远的候选得分几乎一样 → 房间很可能对称，需要人工给初值
+    // 相距较远的候选得分接近时告警，仍采用第一名。
     for (size_t i = 1; i < refined.size(); ++i) {
       const PoseCandidate & other = refined[i];
       const double dist = std::hypot(best.x - other.x, best.y - other.y);
@@ -701,7 +664,7 @@ private:
     processPoints(pts, msg->header.stamp);
   }
 
-  // 对一帧已经变换到 base 坐标系的激光点做匹配 + 平滑 + 发布（LaserScan / PointCloud2 共用）
+  // LaserScan 和 PointCloud2 都先转为车体系下的二维点，再进入匹配。
   void processPoints(std::vector<cv::Point2f> pts, const rclcpp::Time & stamp)
   {
     if (!map_ready_) {
@@ -712,7 +675,7 @@ private:
     if (max_scan_points_ > 0 && pts.size() > static_cast<size_t>(max_scan_points_)) {
       pts = subsample(pts, max_scan_points_);
     }
-    // 点数太少时得分没有意义（实测出现过只有 2 个点却算成“质量 1.000”的情况）
+    // 少量点也可能得到很高的归一化分数，因此单独检查采样后的点数。
     if (pts.size() < static_cast<size_t>(std::max(1, min_points_))) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 2000,
@@ -720,7 +683,6 @@ private:
       return;
     }
 
-    // 没有任何先验位姿时的兜底：粗搜索全局重定位
     if (!pose_initialized_) {
       if (!global_relocalize_ || global_relocalize_tried_) {
         RCLCPP_INFO_THROTTLE(
@@ -730,16 +692,16 @@ private:
       }
       global_relocalize_tried_ = true;
       if (!globalRelocalize(pts)) {
-        // 等下一帧再试
+        // 搜索失败时允许下一帧重试。
         global_relocalize_tried_ = false;
         return;
       }
     }
 
-    // ---- 用里程计把上一帧位姿推到当前时刻，作为搜索起点 ----
-    // T_map_base(new) = T_map_base(old) * (T_odom_base(old))⁻¹ * T_odom_base(new)
+    // T_map_base(new) = T_map_base(old) × T_odom_base(old)⁻¹ × T_odom_base(new)
     tf2::Transform odom_base;
-    const bool have_odom = lookupOdomBase(odom_base);
+    // 按扫描时刻查询里程计，避免把传输期间的运动计入预测。
+    const bool have_odom = lookupOdomBase(odom_base, stamp);
     double pred_x = pose_x_;
     double pred_y = pose_y_;
     double pred_yaw = pose_yaw_;
@@ -751,13 +713,94 @@ private:
       pred_yaw = yawOf(pred.getRotation());
     }
 
+    // 以锚点位姿判断累计位移，避免极慢速度逐帧小于阈值时被误判为静止。
+    const double stamp_sec = stamp.seconds();
+    double scan_dt = 0.0;
+    if (have_last_scan_sec_ && stamp_sec > last_scan_sec_) {
+      scan_dt = std::clamp(stamp_sec - last_scan_sec_, 0.0, 1.0);
+    }
+    last_scan_sec_ = stamp_sec;
+    have_last_scan_sec_ = true;
+
+    bool odom_still = false;
+    if (have_odom && have_odom_ref_) {
+      if (!have_still_anchor_) {
+        still_odom_anchor_ = odom_base;
+        have_still_anchor_ = true;
+        still_odom_time_ = 0.0;
+      } else {
+        const tf2::Transform anchor_delta = still_odom_anchor_.inverse() * odom_base;
+        const auto anchor_origin = anchor_delta.getOrigin();
+        const double anchor_trans = std::hypot(anchor_origin.x(), anchor_origin.y());
+        const double anchor_yaw =
+          std::abs(normalizeAngle(yawOf(anchor_delta.getRotation())));
+        if (anchor_trans > stationary_move_trans_ || anchor_yaw > stationary_move_yaw_) {
+          still_odom_anchor_ = odom_base;
+          still_odom_time_ = 0.0;
+        } else {
+          still_odom_time_ += scan_dt;
+          odom_still = true;
+        }
+      }
+    } else {
+      have_still_anchor_ = false;
+      still_odom_time_ = 0.0;
+    }
+
+    const bool hold_pose =
+      stationary_hold_sec_ > 0.0 && odom_still &&
+      still_odom_time_ >= stationary_hold_sec_;
+
+    if (hold_pose) {
+      // 静止保持期间仍抽查一次匹配：只有质量达标且偏移明显大于唤醒阈值
+      // 才解除保持（例如车被搬动、轮子未转的情况），避免被静态扫描噪声推动。
+      double wake_x = pose_x_;
+      double wake_y = pose_y_;
+      double wake_yaw = pose_yaw_;
+      double wake_quality = 0.0;
+      matchScan(pts, wake_x, wake_y, wake_yaw, wake_quality);
+      const double wake_trans = std::hypot(wake_x - pose_x_, wake_y - pose_y_);
+      const double wake_rot =
+        std::abs(normalizeAngle(wake_yaw - pose_yaw_));
+      const bool should_wake = wake_quality >= min_quality_ &&
+        (wake_trans > stationary_wake_trans_ || wake_rot > stationary_wake_yaw_);
+      if (should_wake &&
+        wake_trans <= max_correction_trans_ && wake_rot <= max_correction_rot_)
+      {
+        pose_x_ = wake_x;
+        pose_y_ = wake_y;
+        pose_yaw_ = normalizeAngle(wake_yaw);
+        still_odom_time_ = 0.0;
+        still_odom_anchor_ = odom_base;
+        have_still_anchor_ = true;
+        RCLCPP_INFO(
+          get_logger(),
+          "静止保持被匹配唤醒（修正 %.1f cm / %.1f°，质量 %.3f）",
+          wake_trans * 100.0, wake_rot / kDeg2Rad, wake_quality);
+      } else {
+        // 位姿沿用上次匹配结果，不让静态扫描噪声累积成漂移；刷新里程计参考，
+        // 使发布 map->odom 时能抵消 EKF 的微小残余漂移，map->base 保持不动。
+        odom_base_ref_ = odom_base;
+        have_odom_ref_ = true;
+        ++matched_scans_;
+        publishPose(stamp);
+        publishTf();
+        RCLCPP_INFO_THROTTLE(
+          get_logger(), *get_clock(), static_cast<int64_t>(std::max(0.1, log_period_) * 1000),
+          "静止保持位姿 x=%.3f y=%.3f yaw=%.1f°（忽略匹配修正）",
+          pose_x_, pose_y_, pose_yaw_ / kDeg2Rad);
+        maybeClearCostmapsWhenStill(now());
+        return;
+      }
+    }
+
     double x = pred_x;
     double y = pred_y;
     double yaw = pred_yaw;
     double quality = 0.0;
     matchScan(pts, x, y, yaw, quality);
 
-    // 匹配结果相对“预测位姿”的修正量；过大说明爬到了另一个局部最优
+    // 限制相对预测值的修正量，而非车辆两帧之间的行驶距离。
     const double corr = std::hypot(x - pred_x, y - pred_y);
     const double corr_yaw = std::abs(normalizeAngle(yaw - pred_yaw));
     if (corr > max_correction_trans_ || corr_yaw > max_correction_rot_) {
@@ -767,7 +810,7 @@ private:
       return;
     }
 
-    // 匹配质量门槛：首帧（初始化那一帧）不做限制，否则永远起不来
+    // 初始化后首帧跳过质量门限，仍受修正量限制。
     if (matched_scans_ > 0 && quality < min_quality_) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 2000,
@@ -775,10 +818,7 @@ private:
       return;
     }
 
-    // ---- α 平滑 + 死区 ----
-    // 预测里已经包含里程计运动，所以平滑不会把真实运动磨掉，只压掉逐帧匹配噪声。
-    // 修正量小于死区时就认为“里程计足够准”，直接沿用预测位姿：静止时实现零抖动。
-    // smoothing_alpha = 1.0 表示完全不平滑。
+    // 死区内沿用预测值，死区外只平滑匹配残差，不削弱里程计运动。
     if (corr < deadband_trans_ && corr_yaw < deadband_yaw_) {
       pose_x_ = pred_x;
       pose_y_ = pred_y;
@@ -804,34 +844,52 @@ private:
       pose_x_, pose_y_, pose_yaw_ / kDeg2Rad, quality, corr * 100.0, corr_yaw / kDeg2Rad,
       pts.size());
 
-    // 静止自动清空（可选，默认关）：位姿稳定超过 clear_when_still_sec_ 秒就清一次，
-    // 把“行驶历史”留下的残留块清掉；清掉后下一帧激光会把当前看得见的障碍标回来。
-    if (clear_when_still_sec_ > 0.0) {
-      const rclcpp::Time now_t = now();
-      const bool moved =
-        std::hypot(pose_x_ - still_x_, pose_y_ - still_y_) > 0.05 ||
-        std::abs(normalizeAngle(pose_yaw_ - still_yaw_)) > 5.0 * kDeg2Rad;
-      if (moved) {
-        still_x_ = pose_x_;
-        still_y_ = pose_y_;
-        still_yaw_ = pose_yaw_;
-        still_since_ = now_t;
-        cleared_while_still_ = false;
-      } else if (!cleared_while_still_ &&
-        (now_t - still_since_).seconds() > clear_when_still_sec_)
-      {
-        clearCostmaps("静止自动清理");
-        cleared_while_still_ = true;
-      }
+    // 每段静止期只请求一次清图，位姿变化超过阈值后重新计时。
+    maybeClearCostmapsWhenStill(now());
+  }
+
+  void maybeClearCostmapsWhenStill(const rclcpp::Time & now_t)
+  {
+    if (clear_when_still_sec_ <= 0.0) {
+      return;
+    }
+    const bool moved =
+      std::hypot(pose_x_ - still_x_, pose_y_ - still_y_) > 0.05 ||
+      std::abs(normalizeAngle(pose_yaw_ - still_yaw_)) > 5.0 * kDeg2Rad;
+    if (moved) {
+      still_x_ = pose_x_;
+      still_y_ = pose_y_;
+      still_yaw_ = pose_yaw_;
+      still_since_ = now_t;
+      cleared_while_still_ = false;
+    } else if (!cleared_while_still_ &&
+      (now_t - still_since_).seconds() > clear_when_still_sec_)
+    {
+      clearCostmaps("静止自动清理");
+      cleared_while_still_ = true;
     }
   }
 
-  // 取最新的 odom -> base 变换
+  // 没有匹配时刻的里程计参考时，才用最新 TF 发布定位变换。
   bool lookupOdomBase(tf2::Transform & out, double timeout_sec = 0.05)
   {
     try {
       const auto ts = tf_buffer_->lookupTransform(
         odom_frame_, base_frame_, tf2::TimePointZero, tf2::durationFromSec(timeout_sec));
+      tf2::fromMsg(ts.transform, out);
+      return true;
+    } catch (const tf2::TransformException &) {
+      return false;
+    }
+  }
+
+  bool lookupOdomBase(
+    tf2::Transform & out, const rclcpp::Time & stamp, double timeout_sec = 0.05)
+  {
+    try {
+      const auto ts = tf_buffer_->lookupTransform(
+        odom_frame_, base_frame_, tf2_ros::fromRclcpp(stamp),
+        tf2::durationFromSec(timeout_sec));
       tf2::fromMsg(ts.transform, out);
       return true;
     } catch (const tf2::TransformException &) {
@@ -849,7 +907,6 @@ private:
     return t;
   }
 
-  // 取平面 yaw（只关心绕 z 的旋转）
   static double yawOf(const tf2::Quaternion & q)
   {
     double roll = 0.0, pitch = 0.0, yaw = 0.0;
@@ -857,7 +914,6 @@ private:
     return yaw;
   }
 
-  // ---------------------------------------------------------------- 输出
   void publishPose(const rclcpp::Time & stamp)
   {
     geometry_msgs::msg::PoseWithCovarianceStamped msg;
@@ -870,7 +926,7 @@ private:
     q.setRPY(0.0, 0.0, pose_yaw_);
     msg.pose.pose.orientation = tf2::toMsg(q);
 
-    // 与 AMCL 风格一致的协方差占位（Nav2 目前不消费它，RViz 用来画椭圆）
+    // 固定协方差仅为占位值，并非匹配器估计的不确定度。
     auto & cov = msg.pose.covariance;
     cov.fill(0.0);
     cov[0] = 0.02;
@@ -885,13 +941,11 @@ private:
       return;
     }
 
-    // 查询最新的 odom->base；查不到时用上一次的缓存继续发。
-    // 绝不能因为一次查询失败就整周期不发布 map->odom：
-    // 单线程节点在跑匹配时会让 TF 监听器积压，查询偶尔超时，
-    // 一跳过就会让 RViz / 代价地图报
-    // “Lookup would require extrapolation into the future”。
+    // 使用匹配时刻的 odom → base；改用最新值会抵消两次扫描之间的运动。
     tf2::Transform odom_to_base_tf;
-    if (lookupOdomBase(odom_to_base_tf, 0.1)) {
+    if (have_odom_ref_) {
+      odom_to_base_tf = odom_base_ref_;
+    } else if (lookupOdomBase(odom_to_base_tf, 0.1)) {
       last_odom_base_ = odom_to_base_tf;
       have_last_odom_base_ = true;
     } else if (have_last_odom_base_) {
@@ -907,7 +961,7 @@ private:
       return;
     }
 
-    // T_map_odom = T_map_base * (T_odom_base)^-1
+    // T_map_odom = T_map_base × T_odom_base⁻¹
     tf2::Transform map_to_base;
     map_to_base.setOrigin(tf2::Vector3(pose_x_, pose_y_, 0.0));
     tf2::Quaternion q;
@@ -924,7 +978,6 @@ private:
     tf_broadcaster_->sendTransform(out);
   }
 
-  // ---------------------------------------------------------------- 成员
   // 参数
   std::string base_frame_;
   std::string odom_frame_;
@@ -977,6 +1030,17 @@ private:
   rclcpp::Time still_since_{0, 0, RCL_ROS_TIME};
   bool cleared_while_still_{false};
 
+  double stationary_hold_sec_{0.0};
+  double stationary_move_trans_{0.01};
+  double stationary_move_yaw_{0.02};
+  double stationary_wake_trans_{0.10};
+  double stationary_wake_yaw_{0.0873};
+  tf2::Transform still_odom_anchor_;
+  bool have_still_anchor_{false};
+  double still_odom_time_{0.0};
+  double last_scan_sec_{0.0};
+  bool have_last_scan_sec_{false};
+
   // 地图与匹配场
   nav_msgs::msg::OccupancyGrid map_msg_;
   cv::Mat map_field_;
@@ -987,7 +1051,7 @@ private:
   double origin_y_{0.0};
   bool map_ready_{false};
 
-  // 位姿
+  // 地图系位姿与匹配状态
   double pose_x_{0.0};
   double pose_y_{0.0};
   double pose_yaw_{0.0};
@@ -995,11 +1059,11 @@ private:
   bool global_relocalize_tried_{false};
   int matched_scans_{0};
 
-  // 上一次匹配时的 odom->base（用来把位姿预测到当前时刻）
+  // 匹配时刻的里程计参考，同时用于下一帧预测和 TF 发布。
   tf2::Transform odom_base_ref_;
   bool have_odom_ref_{false};
 
-  // 最近一次成功查询到的 odom->base（仅用于 TF 发布时兑底，不参与预测）
+  // 启动阶段的 TF 缓存，不参与位姿预测。
   tf2::Transform last_odom_base_;
   bool have_last_odom_base_{false};
 

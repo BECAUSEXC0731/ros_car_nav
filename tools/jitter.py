@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""测稳态抖动：记录 /amcl_pose 一段时间，跳过前 skip 秒的收敛过程再统计。"""
+"""跳过初始收敛阶段，统计 amcl_pose 的相邻帧位移和转角。"""
 import math
 import sys
 import time

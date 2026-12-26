@@ -1,0 +1,344 @@
+# 麦克纳姆底盘（/mecanum）：由 robots.yaml 选用。
+# 默认 TF 链：map → mecanum/odom（lidar_loc）→ mecanum/base_footprint（EKF）。
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: False
+    global_frame: map
+    robot_base_frame: mecanum/base_footprint
+    odom_topic: odom/filtered  # 使用 EKF 融合后的速度，避免轮式 yaw 抖动
+    bt_loop_duration: 10  # 行为树周期及下方两个超时均以毫秒计
+    default_server_timeout: 20
+    wait_for_service_timeout: 1000
+    # 由 nav2_robot.launch.py 注入，默认使用 navigate_to_pose_smooth.xml。
+    default_nav_to_pose_bt_xml: ""
+
+    # 插件列表不决定执行顺序。默认单目标树调用 GridBased → simple_smoother → FollowPath。
+    plugin_lib_names:
+      - nav2_compute_path_to_pose_action_bt_node
+      - nav2_compute_path_through_poses_action_bt_node
+      - nav2_smooth_path_action_bt_node
+      - nav2_follow_path_action_bt_node
+      - nav2_spin_action_bt_node
+      - nav2_wait_action_bt_node
+      - nav2_assisted_teleop_action_bt_node
+      - nav2_back_up_action_bt_node
+      - nav2_drive_on_heading_bt_node
+      - nav2_clear_costmap_service_bt_node
+      - nav2_is_stuck_condition_bt_node
+      - nav2_goal_reached_condition_bt_node
+      - nav2_goal_updated_condition_bt_node
+      - nav2_globally_updated_goal_condition_bt_node
+      - nav2_is_path_valid_condition_bt_node
+      - nav2_initial_pose_received_condition_bt_node
+      - nav2_reinitialize_global_localization_service_bt_node
+      - nav2_rate_controller_bt_node
+      - nav2_distance_controller_bt_node
+      - nav2_speed_controller_bt_node
+      - nav2_truncate_path_action_bt_node
+      - nav2_truncate_path_local_action_bt_node
+      - nav2_goal_updater_node_bt_node
+      - nav2_recovery_node_bt_node
+      - nav2_pipeline_sequence_bt_node
+      - nav2_round_robin_node_bt_node
+      - nav2_transform_available_condition_bt_node
+      - nav2_time_expired_condition_bt_node
+      - nav2_path_expiring_timer_condition
+      - nav2_distance_traveled_condition_bt_node
+      - nav2_single_trigger_bt_node
+      - nav2_goal_updated_controller_bt_node
+      - nav2_is_battery_low_condition_bt_node
+      - nav2_navigate_through_poses_action_bt_node
+      - nav2_navigate_to_pose_action_bt_node
+      - nav2_remove_passed_goals_action_bt_node
+      - nav2_planner_selector_bt_node
+      - nav2_controller_selector_bt_node
+      - nav2_goal_checker_selector_bt_node
+      - nav2_controller_cancel_bt_node
+      - nav2_path_longer_on_approach_bt_node
+      - nav2_wait_cancel_bt_node
+      - nav2_spin_cancel_bt_node
+      - nav2_back_up_cancel_bt_node
+      - nav2_assisted_teleop_cancel_bt_node
+      - nav2_drive_on_heading_cancel_bt_node
+      - nav2_is_battery_charging_condition_bt_node
+
+bt_navigator_navigate_through_poses_rclcpp_node:
+  ros__parameters:
+    use_sim_time: False
+
+bt_navigator_navigate_to_pose_rclcpp_node:
+  ros__parameters:
+    use_sim_time: False
+
+controller_server:
+  ros__parameters:
+    use_sim_time: False
+    controller_frequency: 10.0
+    # 使用 EKF 融合后的速度（含可靠 IMU yaw），不用轮式原始 odom。
+    odom_topic: odom/filtered
+    # 里程计速度分量的绝对值低于阈值时按零处理。
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.6  # 0.3→0.6：偶发控制循环超时不立即中断过弯
+    progress_checker_plugin: "progress_checker"
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath"]
+
+    # 按平面位移检查进度，原地旋转/横移微调不计入移动距离。
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.10
+      movement_time_allowance: 15.0
+
+    # 进入位置容差后只检查朝向，避免转向时因位置波动反复调整。
+    general_goal_checker:
+      stateful: True
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 0.2
+
+    # MPPI 全向控制器：原生支持 vx/vy/wz，带 PathFollowCritic 奖励沿路径前进，
+    # 解决 DWB 在弧形/绕障弯上“零速也是局部最优”的卡顿；CostCritic 按完整
+    # footprint 做碰撞评估，转弯时车角不会像 DWB BaseObstacle 那样漏判。
+    FollowPath:
+      plugin: "nav2_mppi_controller::MPPIController"
+      motion_model: "Omni"
+      time_steps: 25          # 预测时域 25 × 0.1 = 2.5 s
+      model_dt: 0.1           # 必须 >= 1/controller_frequency(10Hz)，否则 MPPI 拒绝启动
+      batch_size: 1000        # 1000 条候选轨迹
+      iteration_count: 1
+      prune_distance: 1.0
+      transform_tolerance: 0.2
+      temperature: 0.3
+      gamma: 0.015
+      visualize: false
+      regenerate_noises: false
+
+      # 速度上限在原先 0.15/0.13/0.7 基础上提高 2 倍（m/s、rad/s）。
+      vx_max: 0.30
+      vx_min: -0.30
+      vy_max: 0.26
+      wz_max: 1.4
+      vx_std: 0.10
+      vy_std: 0.12
+      wz_std: 0.50
+
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic"]
+      ConstraintCritic.enabled: true
+      ConstraintCritic.cost_weight: 4.0
+      ConstraintCritic.cost_power: 1
+
+      CostCritic.enabled: true
+      CostCritic.cost_weight: 3.81
+      CostCritic.cost_power: 1
+      CostCritic.critical_cost: 1.0
+      CostCritic.near_goal_distance: 1.5
+      CostCritic.consider_footprint: true  # 弧形弯按完整车体轮廓避障
+
+      GoalCritic.enabled: true
+      GoalCritic.cost_weight: 5.0
+      GoalCritic.cost_power: 1
+
+      GoalAngleCritic.enabled: true
+      GoalAngleCritic.cost_weight: 3.0
+      GoalAngleCritic.cost_power: 1
+
+      PathAlignCritic.enabled: true
+      PathAlignCritic.cost_weight: 14.0
+      PathAlignCritic.cost_power: 1
+      PathAlignCritic.offset_from_furthest: 4
+      PathAlignCritic.max_path_occupancy_ratio: 0.05
+
+      PathFollowCritic.enabled: true
+      PathFollowCritic.cost_weight: 5.0
+      PathFollowCritic.cost_power: 1
+      PathFollowCritic.offset_from_furthest: 5
+
+      PathAngleCritic.enabled: true
+      PathAngleCritic.cost_weight: 2.0
+      PathAngleCritic.cost_power: 1
+      PathAngleCritic.offset_from_furthest: 4
+      PathAngleCritic.max_angle_to_furthest: 1.0
+
+# 局部窗口随车移动，坐标系仍为 map。只使用实时障碍和膨胀层，不叠加静态地图。
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 10.0   # 5→10Hz：与差速一致，移动时局部代价地图不再滞后/残影
+      publish_frequency: 5.0   # 2→5Hz：RViz 局部代价地图刷新跟上
+      global_frame: map
+      robot_base_frame: mecanum/base_footprint
+      use_sim_time: False
+      rolling_window: true
+      width: 3
+      height: 3
+      resolution: 0.05
+
+      # 与 robots.yaml 的 mecanum footprint 保持一致（0.30m x 0.20m）。
+      footprint: "[[-0.15, -0.10], [-0.15, 0.10], [0.15, 0.10], [0.15, -0.10]]"
+      footprint_padding: 0.02
+      plugins: ["obstacle_layer", "inflation_layer"]
+
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 2.5
+        inflation_radius: 0.30  # 代价衰减范围（米），不是保证的净空距离
+
+      # scan_deskew 输出激光坐标系下的点云；用命中点标记障碍，沿射线清除旧标记。
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        footprint_clearing_enabled: True
+        scan:
+          topic: /mecanum/scan_cloud
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "PointCloud2"
+          raytrace_max_range: 6.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+          observation_persistence: 0.0  # 仅保留最新观测，不代表已标记的栅格会自动过期
+      always_send_full_costmap: False
+
+# 全局规划在共享静态地图上叠加本车点云，标记范围比局部地图更远。
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      update_frequency: 5.0   # 2→5Hz：与差速一致，动态障碍进入全局地图更快
+      publish_frequency: 5.0  # 2→5Hz：RViz 全局代价地图刷新跟上
+      global_frame: map
+      robot_base_frame: mecanum/base_footprint
+      use_sim_time: False
+
+      footprint: "[[-0.15, -0.10], [-0.15, 0.10], [0.15, 0.10], [0.15, -0.10]]"
+      footprint_padding: 0.02
+      resolution: 0.05
+      track_unknown_space: true
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /mecanum/scan_cloud
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "PointCloud2"
+          raytrace_max_range: 6.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 3.5
+          obstacle_min_range: 0.0
+
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /map
+        map_subscribe_transient_local: True
+
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 2.5
+        inflation_radius: 0.30
+      always_send_full_costmap: False
+
+# map_server.launch.py 单独加载地图，不使用以下两个参数块。
+map_server:
+  ros__parameters:
+    use_sim_time: False
+    yaml_filename: ""
+
+map_saver:
+  ros__parameters:
+    use_sim_time: False
+    save_map_timeout: 5.0
+    free_thresh_default: 0.25
+    occupied_thresh_default: 0.65
+    map_subscribe_transient_local: True
+
+# 默认行为树按 1 Hz 重规划；expected_planner_frequency 仅用于耗时告警。
+planner_server:
+  ros__parameters:
+    expected_planner_frequency: 10.0
+    use_sim_time: False
+    planner_plugins: ["GridBased"]
+    GridBased:
+      plugin: "nav2_navfn_planner/NavfnPlanner"
+      tolerance: 0.25  # 目标不可达时搜索邻近终点的容差（米），区别于到点容差
+      use_astar: false  # 使用 Dijkstra
+      allow_unknown: true  # 全局地图保留未知格，NavFn 允许路径通过这些格子
+
+# 平滑全局路径：w_data 约束偏离原路径的程度，w_smooth 抑制折线突变。
+smoother_server:
+  ros__parameters:
+    use_sim_time: False
+    smoother_plugins: ["simple_smoother"]
+    simple_smoother:
+      plugin: "nav2_smoother::SimpleSmoother"
+      tolerance: 1.0e-10
+      max_its: 1000
+      do_refinement: True
+      w_data: 0.3  # 0.2→0.3：与差速一致，平滑后更贴原规划路径
+      w_smooth: 0.3  # 0.4→0.3：减少路径切角/残影
+
+# 默认单目标树在恢复时轮流尝试清图、旋转、等待和后退。
+# 恢复行为的 cmd_vel 未重映射到平滑器输入。
+behavior_server:
+  ros__parameters:
+    costmap_topic: local_costmap/costmap_raw
+    footprint_topic: local_costmap/published_footprint
+    cycle_frequency: 10.0
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    spin:
+      plugin: "nav2_behaviors/Spin"
+    backup:
+      plugin: "nav2_behaviors/BackUp"
+    drive_on_heading:
+      plugin: "nav2_behaviors/DriveOnHeading"
+    wait:
+      plugin: "nav2_behaviors/Wait"
+    assisted_teleop:
+      plugin: "nav2_behaviors/AssistedTeleop"
+
+    global_frame: mecanum/odom
+    robot_base_frame: mecanum/base_footprint
+    transform_tolerance: 0.1
+    use_sim_time: False
+    simulate_ahead_time: 2.0
+    max_rotational_vel: 2.0
+    min_rotational_vel: 0.8
+    rotational_acc_lim: 5.0
+
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: False
+    loop_rate: 20
+    stop_on_failure: false
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: True
+      waypoint_pause_duration: 200  # 毫秒
+
+# 路径跟踪：cmd_vel_nav → 速度平滑器。启用安全层时输出 cmd_vel_raw，否则输出 cmd_vel。
+# 速度向量顺序为 [vx, vy, ω]（m/s、m/s、rad/s）；横移限幅比 DWB 的采样范围更窄。
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: False
+    smoothing_frequency: 20.0
+    scale_velocities: False
+    feedback: "OPEN_LOOP"  # 用上次输出估计当前速度，不使用里程计反馈
+
+    max_velocity: [0.44, 0.26, 2.0]
+    min_velocity: [-0.44, -0.26, -2.0]
+    max_accel: [0.6, 0.4, 1.0]
+    max_decel: [-0.6, -0.4, -1.0]
+    odom_topic: "odom/filtered"
+    odom_duration: 0.1
+    deadband_velocity: [0.01, 0.01, 0.01]  # 静止时过滤 DWB 的微小残余速度指令
+    velocity_timeout: 1.0

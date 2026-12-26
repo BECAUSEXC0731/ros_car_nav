@@ -6,15 +6,17 @@ lidar_loc:
     global_frame: map
     laser_frame: laser_frame
     scan_topic: laser_sim
+    scan_cloud_topic: scan_cloud
+    use_deskewed_scan: false
     map_topic: map
     pose_topic: amcl_pose
     publish_tf: True
     tf_rate: 30.0
     set_initial_pose: True
     initial_pose:
-      x: 2.35
-      y: -0.62
-      yaw: 0.17
+      x: 0.62
+      y: 0.89
+      yaw: 0.0
     global_relocalize: False
     field_sigma: 0.30
     gradient_radius: 1.0

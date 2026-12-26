@@ -29,7 +29,7 @@ ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 odom base_footprint &
 ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 base_footprint laser_frame &
 
 # 2) 合成激光 + 地图
-/usr/bin/python3 tools/lidar_sim.py src/xcar_nav/maps/shiyan.yaml &
+/usr/bin/python3 tools/lidar_sim.py src/xcar_nav/maps/qinshi.yaml &
 
 # 3) 定位节点（参数里 scan_topic=laser_sim）
 ros2 run xcar_jiguang lidar_loc --ros-args \

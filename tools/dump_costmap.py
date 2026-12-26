@@ -1,8 +1,5 @@
 #!/usr/bin/python3
-"""把 /local_costmap/costmap 打成 ASCII 图，并统计连通块（找“一大块”是什么）。
-
-图例： # = 致命障碍(>=99)   + = 内切/膨胀(1~98)   · = 自由(0)   空格 = 未知(-1)
-"""
+"""打印代价地图和障碍连通块：# 障碍，+ 膨胀，· 自由，空格未知，R 机器人。"""
 import sys
 import time
 
@@ -35,7 +32,6 @@ m = msgs[-1]
 w, h, res = m.info.width, m.info.height, m.info.resolution
 g = np.array(m.data, dtype=np.int16).reshape(h, w)
 
-# 机器人位置（换算到该 costmap 的帧里）
 rx = ry = None
 try:
     ts = tf_buf.lookup_transform(m.header.frame_id, 'base_footprint', rclpy.time.Time())
@@ -48,7 +44,7 @@ print(f'{topic}  {w}x{h} @ {res} m，origin=({m.info.origin.position.x:.2f},'
       f'{m.info.origin.position.y:.2f}) frame={m.header.frame_id}')
 print(f'致命 {int((g>=99).sum())}  膨胀 {int(((g>0)&(g<99)).sum())}  未知 {int((g<0).sum())}')
 
-# 从上往下打印（行索引大的在上，符合 RViz 视觉习惯）
+# 从最大行号开始打印，使地图的 +y 朝上。
 print('   ' + ''.join('-' for _ in range(w)))
 for row in range(h - 1, -1, -1):
     line = []
@@ -60,7 +56,6 @@ for row in range(h - 1, -1, -1):
         line.append(ch)
     print(f'{row:3d}' + ''.join(line))
 
-# 连通块
 lethal = g >= 99
 lab, n = ndimage.label(lethal, structure=np.ones((3, 3)))
 if n:

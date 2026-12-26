@@ -25,6 +25,8 @@
    - 用 TF 把激光点从 `laser_frame` 变到 `base_frame`（自动处理雷达安装位置/朝向/倒装）。
    - **先用里程计把上一帧位姿推到当前时刻**当搜索起点：
      `T_map_base(new) = T_map_base(old) · (T_odom_base(old))⁻¹ · T_odom_base(new)`
+     其中两个 `T_odom_base` 都按**激光/点云消息时间戳**查询，不能用最新 TF；
+     否则高角速度下会引入 `ω × (now - stamp)` 的预测误差（120 ms、2 rad/s ≈ 14°）。
    - 爬山搜索位姿 `(x, y, yaw)`：每次在 5 个平移候选 × 3 个朝向候选里挑让
      "所有激光点在似然场里的取值之和"最大的那个，直到 15 个候选都不再改善。
      分两轮：粗搜（5 cm / 1°）→ 精修（1 cm / 0.2°）。场值用**双线性插值**采样，
@@ -33,8 +35,10 @@
    - **平滑 + 死区**：修正量小于 `deadband_trans`(2 cm) / `deadband_yaw`(0.5°) 时直接
      沿用里程计预测位姿（静止时零抖动）；否则只采纳 `smoothing_alpha`（默认 0.5）倍的修正。
 3. **输出**
-   - 30 Hz 用 `T_map_odom = T_map_base · (T_odom_base)⁻¹` 发布 `map -> odom`（时间戳取当前时刻，
-     不是 AMCL 那种 `scan_stamp + transform_tolerance`，所以没有位姿滞后）。
+   - 30 Hz 用 `T_map_odom = T_map_base(match) · (T_odom_base(match))⁻¹` 发布 `map -> odom`：
+     必须用**最后一次匹配所用点云时刻**的 odom->base，不能用最新 TF；否则 map->odom 会
+     抵消两次扫描之间的运动，把 map->base 冻结在上一帧，高速旋转时每 ~200 ms 跳一次。
+     TF 时间戳取当前时刻，下游用当前 odom 自然外推。
    - 每帧激光发一次 `/amcl_pose`（保留 AMCL 的话题名，RViz/外部脚本不用改）。
 
 为什么快：渐进搜索只在上一帧位姿附近做局部爬山，一帧通常 10~60 次迭代、几分钟内跑满 10 Hz。
@@ -68,7 +72,7 @@
 | `search_step_ratio` | 1.0 | 粗搜步长 = 分辨率 × 该值（1.0 → 5 cm/步） |
 | `yaw_step_deg` | 1.0 | 粗搜朝向步长(度) |
 | `refine_ratio` | 0.2 | 精修步长比例（→ 1 cm / 0.2°），消除量化抖动 |
-| `min_quality` | 0.15 | 质量门槛，低于它丢弃该帧（保持上次位姿） |
+| `min_quality` | 0.50 | 质量门槛，低于它丢弃该帧（保持上次位姿）；正常帧约 0.7~1.0 |
 | `min_points` | 40 | 本帧有效激光点少于它直接忽略（防垃圾帧把位姿带飞） |
 | `max_correction_trans/rot` | 0.5 / 0.4 | 单帧修正量上限（相对里程计预测），超过判为发散 |
 | `smoothing_alpha` | 0.5 | 每次只采纳该比例的修正；`1.0` = 不平滑（更抖但跟得更紧） |
@@ -92,10 +96,10 @@ ros2 launch xcar_nav navigation.launch.py
 前置条件：`/map`（map_server）、`odom -> base_footprint` TF（EKF / odom2tf）、
 输入激光（默认 `/scan_cloud`，由 `xcar_bringup` 的 `scan_deskew` 发布）。
 
-只调试定位（自己起 map_server + RViz）：
+只调试定位（自己起 map_server + RViz，复用 `xcar_nav` 的地图和 RViz 配置）：
 
 ```bash
-ros2 launch xcar_jiguang lidar_loc.launch.py                 # 默认地图 maps/shiyan.yaml
+ros2 launch xcar_jiguang lidar_loc.launch.py                 # 默认地图 maps/qinshi.yaml
 # 另开终端确认 TF：
 ros2 run tf2_ros tf2_echo map odom
 ros2 topic hz /scan_cloud        # 没数据时先看 scan_deskew 的 WARN 日志
@@ -149,7 +153,3 @@ ros2 topic hz /scan_cloud        # 没数据时先看 scan_deskew 的 WARN 日�
   但最终仍需人工确认。
 - **没有粒子、没有恢复行为。** 车被搬走或长时间被遮挡后会跟丢，只能重新点 2D Pose Estimate。
 - **动态障碍物会拉偏得分。** 场地里人或箱子多时，适当减小 `gradient_radius`。
-
-如果实车表现不理想，随时可以退回 AMCL：把 `src/xcar_nav/launch/navigation.launch.py`
-恢复成 `nav2_bringup/bringup_launch.py`（`slam:=False`）并在 `nav2_params.yaml` 里补回
-`amcl:` 段即可（历史上那份配置见 git 记录）。

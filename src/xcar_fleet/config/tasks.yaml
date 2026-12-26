@@ -1,0 +1,11 @@
+# 目标在 map 系下（米、弧度）；priority 越小越优先，any 不限制车型。
+tasks:
+  - id: t1
+    pose: {x: 1.0, y: 0.5, yaw: 0.0}
+    capability: any
+    priority: 0
+
+  - id: t2
+    pose: {x: -1.0, y: 2.0, yaw: 1.57}
+    capability: mecanum
+    priority: 1

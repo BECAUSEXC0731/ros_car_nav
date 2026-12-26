@@ -1,0 +1,45 @@
+# 双车共享地图。相对路径按“包名/包内路径”从安装目录解析。
+map: xcar_nav/maps/shared.yaml
+
+# frame 前缀需与 URDF 发布的 TF 一致；footprint 供 peer_marker 生成车体角点（米）。
+robots:
+  - name: diff
+    type: diff
+    namespace: diff
+    frame_prefix: diff/
+    agent_port: 8888
+    model: xcar_description/urdf/differ.urdf
+    ekf_params: xcar_bringup/config/diff_ekf.yaml
+    lidar_loc_params: xcar_jiguang/config/diff_lidar_loc.yaml
+    nav2_params: xcar_nav/config/diff_nav2.yaml
+    imu_mirror_mounting: false  # true 时反转 IMU 的 z 轴角速度
+    imu_gyro_scale: 1.02
+    imu_stationary_gyro_threshold: 0.05  # 静止零偏估计的 |vyaw| 门槛 [rad/s]
+    frames:
+      odom: diff/odom
+      base: diff/base_footprint
+      base_link: diff/base_link
+      laser: diff/laser_frame
+    footprint: [[-0.15, -0.09], [-0.15, 0.09], [0.15, 0.09], [0.15, -0.09]]
+    capabilities: [diff]
+
+  - name: mecanum
+    type: mecanum
+    namespace: mecanum
+    frame_prefix: mecanum/
+    agent_port: 8889
+    model: xcar_description/urdf/miakenm.urdf
+    ekf_params: xcar_bringup/config/mecanum_ekf.yaml
+    lidar_loc_params: xcar_jiguang/config/mecanum_lidar_loc.yaml
+    nav2_params: xcar_nav/config/mecanum_nav2.yaml
+    imu_mirror_mounting: true  # true 时反转 IMU 的 z 轴角速度
+    imu_gyro_scale: 1.02
+    # 实测静止时 Mcanum 陀螺 z ≈ -0.251 rad/s；门槛必须高于它，在线零偏估计才能启动
+    imu_stationary_gyro_threshold: 0.40
+    frames:
+      odom: mecanum/odom
+      base: mecanum/base_footprint
+      base_link: mecanum/base_link
+      laser: mecanum/laser_frame
+    footprint: [[-0.15, -0.10], [-0.15, 0.10], [0.15, 0.10], [0.15, -0.10]]
+    capabilities: [mecanum]

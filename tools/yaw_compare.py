@@ -1,15 +1,5 @@
 #!/usr/bin/python3
-"""360° 旋转对比：陀螺 / 轮子里程计 / EKF 各转了多少。
-
-用法：/usr/bin/python3 tools/yaw_compare.py [时长秒，默认20]
-流程：
-  1) 前 2 秒静止测零偏（别动车）
-  2) 原地转【正好 360°】，转完停稳别动
-结束时打印三行，看 EKF yaw 更接近 360°（跟陀螺）还是接近轮子的坏值：
-  - 陀螺角度（已按 1.02 标定）
-  - 轮子里程计角度
-  - EKF 的 odom->base yaw 变化
-"""
+"""先静止 2 秒再原地转一整圈，对比陀螺、轮式里程计与 EKF 的累计转角。"""
 import math
 import sys
 import time
@@ -23,7 +13,7 @@ from sensor_msgs.msg import Imu
 from tf2_msgs.msg import TFMessage
 
 dur = float(sys.argv[1]) if len(sys.argv) > 1 else 20.0
-GYRO_SCALE = 1.02  # 与 imu_repub.py 的 gyro_scale 保持一致
+GYRO_SCALE = 1.02  # 与 imu_repub 的 gyro_scale 对齐
 
 rclpy.init()
 n = rclpy.create_node('yaw_compare')
@@ -67,7 +57,6 @@ print(f'现在请原地转【正好 360°】(一整圈)，转完停稳别动，'
 while time.time() - t0 < dur:
     rclpy.spin_once(n, timeout_sec=0.05)
 
-# 陀螺积分（扣零偏 + 乘标定系数）
 gyro.sort(key=lambda x: x[0])
 angle = 0.0
 for i in range(1, len(gyro)):
@@ -79,7 +68,7 @@ gyro_deg = angle * 180.0 / math.pi * GYRO_SCALE
 
 
 def delta_yaw(arr):
-    """把带 ±180° 跳变的 yaw 序列解卷成连续角度，返回累计变化（一整圈=360°，不会被折成0）。"""
+    """逐帧累加最短角差，保留整圈转动。"""
     if len(arr) < 2:
         return float('nan')
     arr.sort(key=lambda x: x[0])

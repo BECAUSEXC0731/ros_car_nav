@@ -1,9 +1,5 @@
 #!/usr/bin/python3
-"""测量 map->odom（lidar_loc）与 odom->base_footprint（EKF）两条 TF 的逐帧抖动。
-
-用法：/usr/bin/python3 tools/tf_jitter.py <时长s> [跳过前Ns]
-旋转/移动小车时跑，看哪条 TF 在跳，定位"RViz 里小车抖"的来源。
-"""
+"""分别统计 map → odom 和 odom → base_footprint 的抖动，参数为采样时长和跳过时长（秒）。"""
 import math
 import sys
 import time
@@ -21,8 +17,8 @@ n = rclpy.create_node('tf_jitter')
 buf = tf2_ros.Buffer()
 tf2_ros.TransformListener(buf, n)
 
-mo = []   # map->odom  (t, x, y, yaw)
-ob = []   # odom->base (t, x, y, yaw)
+mo = []  # map → odom：时间、x、y、yaw
+ob = []  # odom → base_footprint，格式同上
 
 def yaw_of(tf):
     q = tf.transform.rotation
@@ -53,7 +49,7 @@ def report(tag, arr):
     dt = np.diff(a[:, 0])
     dxy = np.hypot(np.diff(a[:, 1]), np.diff(a[:, 2]))
     dyaw = np.degrees(np.abs(np.diff(a[:, 3])))
-    # 把 >180° 的角度差折回 [0,180]
+    # 跨越 ±180° 时取最短角差。
     dyaw = np.where(dyaw > 180, 360 - dyaw, dyaw)
     print(f'[{tag}] {len(a)}帧/{dur:.0f}s | 采样间隔 {dt.mean()*1000:.0f}ms | '
           f'位移每帧 均值{dxy.mean()*100:.1f}cm 最大{dxy.max()*100:.1f}cm | '

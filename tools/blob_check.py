@@ -1,8 +1,5 @@
 #!/usr/bin/python3
-"""把局部代价地图的致命格变换到 map 系，与静态地图比对：
-   - 落在真实墙线附近 → 真障碍
-   - 落在离墙较远处   → 残留/拖影
-"""
+"""统计局部障碍格到静态地图最近障碍的距离；远离墙线的点也可能是动态障碍。"""
 import math
 import time
 
@@ -51,13 +48,12 @@ def main():
     w, h, res = lc.info.width, lc.info.height, lc.info.resolution
     g = np.array(lc.data, dtype=np.int16).reshape(h, w)
     ys, xs = np.nonzero(g >= 99)
-    # 局部 costmap 栅格 -> odom -> map
+    # 将局部栅格坐标经其自身坐标系变换到 map。
     xo = xs * res + lc.info.origin.position.x
     yo = ys * res + lc.info.origin.position.y
     xm = c * xo - s * yo + t.translation.x
     ym = s * xo + c * yo + t.translation.y
 
-    # 静态地图：每格到最近障碍的距离（米）
     gw, gh, gres = gm.info.width, gm.info.height, gm.info.resolution
     occ = np.array(gm.data, dtype=np.int16).reshape(gh, gw) >= 99
     dist = ndimage.distance_transform_edt(~occ) * gres

@@ -1,7 +1,5 @@
 #!/usr/bin/python3
-"""分析 bag 里的代价地图：致命格是否贴墙（被去畸变点云解释）+ 致命格厚度（细线=干净，厚块=拖影）。
-用法：/usr/bin/python3 tools/analyze_costmap.py /tmp/smear_test
-"""
+"""用 rosbag 中的去畸变点云检查障碍格覆盖率，假设局部地图在 odom 系。"""
 import math
 import sys
 
@@ -15,7 +13,7 @@ from nav_msgs.msg import OccupancyGrid
 from collections import defaultdict
 
 bag = sys.argv[1] if len(sys.argv) > 1 else '/tmp/smear_test'
-LASER_YAW = 2.4435  # URDF: base_link -> laser_frame 的 yaw（纯旋转，2D 下无平移）
+LASER_YAW = 2.4435  # 差速车激光安装角（弧度），分析其他车型时需核对
 
 reader = rosbag2_py.SequentialReader()
 reader.open(rosbag2_py.StorageOptions(uri=bag, storage_id='sqlite3'), rosbag2_py.ConverterOptions('', ''))
@@ -36,7 +34,6 @@ while reader.has_next():
     elif topic == '/local_costmap/costmap':
         maps.append((ts, deserialize_message(data, OccupancyGrid)))
 
-# odom->base TF 序列
 ob = sorted([(ts, tf) for ts, tf in tfs if tf.header.frame_id == 'odom' and tf.child_frame_id == 'base_footprint'], key=lambda x: x[0])
 
 
@@ -47,7 +44,7 @@ def yaw_of(q):
 def ob_at(t):
     if not ob:
         return None
-    # 找最近两个做线性插值
+    # 相邻 TF 之间按时间插值，航向取最短角差。
     import bisect
     ts_arr = [x[0] for x in ob]
     i = bisect.bisect_left(ts_arr, t)
@@ -67,7 +64,7 @@ def ob_at(t):
 
 
 def laser_to_odom(p, ob_t):
-    """laser 系点 -> odom 系点：先绕 LASER_YAW 转，再用 odom->base 的 (x,y,yaw) 转"""
+    """按雷达安装角和车体位姿将激光点变换到 odom。"""
     c, s = math.cos(LASER_YAW), math.sin(LASER_YAW)
     xb = c * p[0] - s * p[1]
     yb = s * p[0] + c * p[1]
@@ -78,7 +75,6 @@ def laser_to_odom(p, ob_t):
     return (c2 * xb - s2 * yb + xo, s2 * xb + c2 * yb + yo)
 
 
-# 取最后几帧代价地图做统计
 print('帧数: cloud', len(clouds), 'map', len(maps))
 for tm, cmap in maps[-3:]:
     g = np.array(cmap.data, dtype=np.int16).reshape(cmap.info.height, cmap.info.width)
@@ -86,11 +82,10 @@ for tm, cmap in maps[-3:]:
     if lethal.sum() == 0:
         print(f'  t={tm:.1f} 致命格 0，跳过')
         continue
-    # 最近 cloud
     tc, pts = min(clouds, key=lambda x: abs(x[0] - tm))
     ob_t = ob_at(tc)
     ox, oy, res = cmap.info.origin.position.x, cmap.info.origin.position.y, cmap.info.resolution
-    # 栅格化云点
+    # 投影点周围一格也计入覆盖。
     grid = set()
     for p in pts:
         q = laser_to_odom(p, ob_t)
@@ -105,7 +100,7 @@ for tm, cmap in maps[-3:]:
     explained = sum(1 for r in range(cmap.info.height) for c in range(cmap.info.width) if lethal[r, c] and (r, c) in grid)
     print(f'  t={tm:.1f} 致命格 {total} | 被去畸变点云解释 {explained} ({100*explained/max(1,total):.0f}%)')
 
-    # 致命格"厚度"：到最近自由格(0)的棋盘距离。细线=1~2，厚块=大
+    # 当前距离变换以非自由格为零，不能用致命格上的值衡量障碍厚度。
     free = g == 0
     from scipy import ndimage
     d = ndimage.distance_transform_edt(free)

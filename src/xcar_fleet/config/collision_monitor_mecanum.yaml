@@ -1,0 +1,37 @@
+# 车车安全区：collision_monitor 只使用对方车体点云 peer_cloud，
+# 与本车激光解耦：本车 scan_ts 含墙面/家具，若接入全向停车多边形，
+# 贴墙停放时会持续输出零速；墙体和普通障碍由 Nav2 代价地图与
+# 控制器碰撞检测（RPP use_collision_detection / DWB BaseObstacle）负责。
+# 连续的车间距限速由 peer_safety（0.45~0.80 m 线性缩放）完成。
+collision_monitor:
+  ros__parameters:
+    use_sim_time: false
+    base_frame_id: mecanum/base_footprint
+    odom_frame_id: mecanum/odom
+    cmd_vel_in_topic: cmd_vel_raw
+    cmd_vel_out_topic: cmd_vel_safe
+    transform_tolerance: 0.5
+    source_timeout: 5.0
+    base_shift_correction: true
+    stop_pub_timeout: 2.0
+
+    polygons: ["PolygonStop"]
+    PolygonStop:
+      type: "polygon"
+      # 半边长 0.30 m：对方车体角点进入即硬停车；车头正对时约等于
+      # 两车中心距 0.45 m，与 peer_safety.stop_distance 一致。
+      points: [0.30, 0.30, 0.30, -0.30, -0.30, -0.30, -0.30, 0.30]
+      action_type: "stop"
+      # peer_cloud 只有 4 个角点，0 表示任意一个角点进入即触发。
+      max_points: 0
+      visualize: true
+      polygon_pub_topic: "polygon_stop"
+      enabled: true
+
+    observation_sources: ["peer"]
+    peer:
+      type: "pointcloud"
+      topic: "peer_cloud"
+      min_height: -1.0
+      max_height: 2.0
+      enabled: true

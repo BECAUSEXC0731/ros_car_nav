@@ -1,0 +1,14 @@
+1、修复新的建图
+
+
+待完成
+1、优化建图 ，彻底理解EKF
+
+2、导航参数的调整
+
+当前的数据链路
+/odom  ──odom_cov_repub──► /odom_cov ─┐
+                                       ├─► ekf_node ──► TF odom -> base_footprint
+/imu   ──imu_repub───────► /imu_rotated┘
+
+/scan  ──scan_repub──────► /scan_ts ──► slam_toolbox ──► /map + TF map -> odom

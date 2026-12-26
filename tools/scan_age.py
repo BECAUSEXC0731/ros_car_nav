@@ -1,11 +1,5 @@
 #!/usr/bin/python3
-"""搜索激光数据的"真实年龄"：用静态地图做基准，找哪个时间延迟对应的位姿能把
-激光点对齐到地图上。
-
-原理：/scan_ts 被 scan_repub 重打戳成"接收时刻"。如果数据内容其实比接收时刻旧 Δ，
-那就该用 (stamp - Δ) 时刻的 TF 去变换它，对齐误差才最小。
-机器人旋转时，Δ=0 与 Δ=0.47s 的位姿差可达十几度 → 误差差异极大，一眼能看出来。
-"""
+"""比较不同时间回退量下激光点到静态障碍的距离，估计 scan_ts 的剩余时间偏差。"""
 import math
 import time
 
@@ -52,7 +46,7 @@ def main():
     w, hh, res = m.info.width, m.info.height, m.info.resolution
     ox, oy = m.info.origin.position.x, m.info.origin.position.y
     occ = np.array(m.data, dtype=np.int16).reshape(hh, w) >= 99
-    # 地图每格到最近障碍的距离（米）
+    # 每格到最近占据格的距离（米）。
     dist = ndimage.distance_transform_edt(~occ) * res
     print(f'地图 {w}x{hh} @ {res}，占据格 {int(occ.sum())}')
 

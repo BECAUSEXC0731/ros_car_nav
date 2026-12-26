@@ -1,0 +1,55 @@
+# 双车共用 /map，定位节点发布 map → diff/odom。
+lidar_loc:
+  ros__parameters:
+    use_sim_time: false
+
+    base_frame: diff/base_footprint
+    odom_frame: diff/odom
+    global_frame: map
+    laser_frame: ""  # 留空时使用消息中的 frame_id
+    scan_topic: scan_ts
+    scan_cloud_topic: scan_cloud
+    use_deskewed_scan: true  # true 订阅点云，false 订阅 LaserScan
+    map_topic: /map
+    pose_topic: amcl_pose
+    publish_tf: true
+    tf_rate: 30.0  # TF 定时发布频率（Hz），非激光匹配频率
+
+    # 收到地图后，默认等待 RViz 向 /diff/initialpose 发送初始位姿。
+    set_initial_pose: false
+    initial_pose:  # map 下的 x、y（米）和 yaw（弧度）
+      x: 0.0
+      y: 0.0
+      yaw: 0.0
+
+    # 全局搜索先枚举位姿，再对分散的高分候选做精匹配。
+    global_relocalize: false
+    global_search_step: 0.30  # 米
+    global_yaw_step: 0.2618  # 弧度
+    global_max_points: 120
+    global_candidates: 5
+    ambiguity_tolerance: 0.01  # 相距较远的候选得分接近时告警
+
+    # 按激光点到最近障碍的距离评分；sigma 越小，得分随距离下降越快。
+    field_sigma: 0.30  # 米
+    gradient_radius: 1.0  # 评分场裁剪余量（米）
+    search_step_ratio: 1.0  # 局部搜索平移步长相对地图分辨率的倍数
+    yaw_step_deg: 1.0
+    refine_ratio: 0.2  # 精修时同时缩小平移和角度步长
+    refine_iterations: 40
+    max_iterations: 400
+
+    # 首帧跳过质量门限，但仍检查点数和相对预测位姿的修正量。
+    min_quality: 0.50  # 得分 / (255 × 采样点数)
+    min_points: 40
+    max_correction_trans: 0.5  # 米
+    max_correction_rot: 0.4  # 弧度
+    smoothing_alpha: 0.5  # 仅缩放匹配修正量，不缩放里程计运动
+    max_scan_points: 360
+    log_period: 5.0
+
+    # 总开关：手动或全局重定位后清图，静止清图也依赖此开关。
+    clear_costmaps_on_relocalize: true
+    clear_costmaps_when_still_sec: 3.0  # 每段静止期最多清一次，0 关闭静止清图
+    global_clear_service: global_costmap/clear_entirely_global_costmap
+    local_clear_service: local_costmap/clear_entirely_local_costmap

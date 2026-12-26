@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""离线复现 lidar_loc 的评分/爬山逻辑（与 C++ 实现一一对应），用于排查跳变。"""
+"""用线性距离场离线测试爬山匹配，与定位节点的高斯评分场不同。"""
 import math
 import sys
 
@@ -43,7 +43,6 @@ grid = np.full((h, w), -1, dtype=np.int8)
 grid[~occ_f & ~unk_f] = 0
 grid[occ_f] = 100
 
-# ---- 与 C++ buildSearchField 相同 ----
 rows, cols = np.where(occ_f)
 xmin, xmax = cols.min(), cols.max()
 ymin, ymax = rows.min(), rows.max()
@@ -60,7 +59,7 @@ field = np.clip(255.0 * np.maximum(0.0, 1.0 - dist / radius_px), 0, 255).astype(
 roi_x, roi_y = x0, y0
 print(f'field {field.shape} roi=({roi_x},{roi_y}) obstacle bbox x[{xmin},{xmax}] y[{ymin},{ymax}]')
 
-# ---- 真值位姿 ----
+# 从空闲格中选取模拟真值位姿。
 free_mask = grid == 0
 BIG = 1e6
 up = np.full((h, w), BIG, dtype=np.float64)

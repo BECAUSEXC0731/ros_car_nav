@@ -1,0 +1,26 @@
+# peer_safety 按两车基座间距（米）限速：达到停车阈值时输出零速，两阈值之间线性减速。
+safety:
+  stop_distance: 0.45
+  slow_distance: 0.80
+  tf_timeout: 0.4  # 任一车辆 TF 的最大允许延迟（秒）
+  cmd_timeout: 0.5  # 速度指令超时后持续发零速（秒）
+  startup_grace: 5.0  # 启动宽限期内，缺少 TF 时仍可转发新指令（秒）
+  require_peer: true  # 宽限期后缺少有效 TF 则停车
+
+# 跟随偏移相对领航车，x 向前、y 向左（米），yaw 用弧度。
+follow:
+  leader: diff
+  follower: mecanum
+  offset_x: -1.0
+  offset_y: 0.0
+  offset_yaw: 0.0
+  target_rate: 2.0  # 跟随控制频率（Hz）
+  # 位置阈值单位为米；朝向变化也可触发更新或抢占。
+  goal_deadband: 0.2
+  goal_preempt: 0.4
+  mode: nav_follow  # nav_follow 发送导航目标，direct_follow 发送速度到 cmd_vel_raw
+
+fleet:
+  status_rate: 1.0
+  task_retry: 1
+  min_task_separation: 1.0  # 目标间距小于此值时串行执行（米）

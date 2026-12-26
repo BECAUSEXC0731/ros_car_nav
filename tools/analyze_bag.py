@@ -1,10 +1,5 @@
 #!/usr/bin/python3
-"""离线分析 smear_test bag，回答三个问题：
-  1) 去畸变(scan_cloud)相对原始 scan_ts 到底移了多少点（旋转时应该明显，静止时应≈0）
-  2) 代价地图致命格是"贴墙"(被点云解释)还是"糊"(解释率低)
-  3) map->odom 的逐帧抖动
-用法：/usr/bin/python3 tools/analyze_bag.py /tmp/smear_test
-"""
+"""从 rosbag 统计去畸变前后的径向差、障碍格点云覆盖率和 map → odom 航向变化。"""
 import math
 import sys
 
@@ -23,15 +18,15 @@ reader.open(
     rosbag2_py.StorageOptions(uri=bag, storage_id='sqlite3'),
     rosbag2_py.ConverterOptions('', ''))
 
-scans = []     # (t, LaserScan)
-clouds = []    # (t, list[(x,y)])
-tfs = []       # (t, TransformStamped)
-odoms = []     # (t, Odometry)
-maps = []      # (t, OccupancyGrid)
+scans = []
+clouds = []
+tfs = []
+odoms = []
+maps = []
 
 while reader.has_next():
     topic, data, t = reader.read_next()
-    ts = t * 1e-9  # bag 返回纳秒
+    ts = t * 1e-9  # 按录包时间（秒）配对，而非消息头时间
     if topic == '/scan_ts':
         scans.append((ts, deserialize_message(data, LaserScan)))
     elif topic == '/scan_cloud':
@@ -48,7 +43,7 @@ while reader.has_next():
 
 print(f'读取: scan {len(scans)} cloud {len(clouds)} tf {len(tfs)} odom {len(odoms)} map {len(maps)}')
 
-# ---- 简易 TF 查询：按 (parent, child) 存，查询时取时间最近的样本 ----
+# 按父子坐标系索引 TF，查询时取最近样本。
 from collections import defaultdict
 tf_by_key = defaultdict(list)
 for ts, tf in tfs:
@@ -70,15 +65,14 @@ def nearest_tf(parent, child, t):
 
 
 def compose_rot(tf, p):
-    """p_child -> p_parent（只做 2D：绕 z 旋转 + 平移）"""
+    """将子坐标系中的二维点变换到父坐标系。"""
     yaw = yaw_of(tf.transform.rotation)
     c, s = math.cos(yaw), math.sin(yaw)
     tx, ty = tf.transform.translation.x, tf.transform.translation.y
     return (c * p[0] - s * p[1] + tx, s * p[0] + c * p[1] + ty)
 
 
-# ===== 1) 去畸变到底移了多少点 =====
-# 旋转检测：用 /odom 的角速度
+# 用里程计航向差估计转速，区分转动和低速样本。
 odom_yaw_rate = []
 for i in range(1, len(odoms)):
     dt = odoms[i][0] - odoms[i - 1][0]
@@ -96,17 +90,15 @@ def yaw_rate_at(t):
     return best[1]
 
 
-# 每个 cloud 找最近的 scan，比较"云点角度 vs 原扫描该角度处的半径"，以及云点与原始点的位移
+# 按最近时间和最近角度配对，比较径向距离，不是同一物理点的位移。
 shift_stat = {'rot': [], 'still': []}
 for tc, pts in clouds:
     if not pts:
         continue
-    # 最近 scan
     if not scans:
         break
     ts_scan, scan = min(scans, key=lambda x: abs(x[0] - tc))
     w = abs(yaw_rate_at(tc))
-    # 原始点：角度-半径
     n = len(scan.ranges)
     angs = [scan.angle_min + i * scan.angle_increment for i in range(n)]
     rngs = list(scan.ranges)
@@ -116,7 +108,6 @@ for tc, pts in clouds:
         if r_c < scan.range_min:
             continue
         a_c = math.atan2(y, x)
-        # 找原扫描里角度最接近的束的半径
         dangs = [abs(math.atan2(math.sin(a_c - a), math.cos(a_c - a))) for a in angs]
         i = int(np.argmin(dangs))
         r_raw = rngs[i]
@@ -134,7 +125,7 @@ for k in ('rot', 'still'):
     else:
         print(f'[去畸变点位移] {k}: 无数据')
 
-# ===== 2) 代价地图致命格解释率（用去畸变点云）=====
+# 点云投影到 odom，覆盖率计算假设局部地图也在 odom 系。
 if maps and clouds:
     tm, cmap = maps[-1]
     g = np.array(cmap.data, dtype=np.int16).reshape(cmap.info.height, cmap.info.width)
@@ -142,10 +133,7 @@ if maps and clouds:
     if lethal.sum() == 0:
         print('[代价地图] 最后一帧致命格为 0，无法分析')
     else:
-        # 最近 cloud
         tc, pts = min(clouds, key=lambda x: abs(x[0] - tm))
-        # cloud 是 laser 系，需 laser->odom（用静态 laser->base + odom->base）
-        # 先找 laser 与 base 的父子
         tf_bl = None
         for k in tf_by_key:
             if 'laser' in k[0] or 'laser' in k[1]:
@@ -157,17 +145,15 @@ if maps and clouds:
         total = 0
         if tf_bl is not None and tf_ob is not None:
             ox, oy, res = cmap.info.origin.position.x, cmap.info.origin.position.y, cmap.info.resolution
-            # 激光点 -> odom
             odom_pts = []
             for p in pts:
-                # 先 laser -> base
                 if tf_bl.header.frame_id == 'base_footprint':
                     p_base = compose_rot(tf_bl, p)
-                else:  # 反着，近似忽略（本车应一致）
+                else:  # 未匹配到预期父坐标系时忽略雷达外参
                     p_base = p
                 p_odom = compose_rot(tf_ob, p_base)
                 odom_pts.append(p_odom)
-            # 栅格化
+            # 允许一个栅格的投影误差。
             grid = set()
             for (x, y) in odom_pts:
                 c = int((x - ox) / res)
@@ -185,7 +171,7 @@ if maps and clouds:
         else:
             print(f'[代价地图解释] 缺 TF: laser->base={tf_bl is not None} odom->base={tf_ob is not None}')
 
-# ===== 3) map->odom 逐帧抖动 =====
+# 跨越 ±π 时取最短角差。
 mo = [(ts, tf) for ts, tf in tf_by_key.get(('map', 'odom'), [])]
 if len(mo) > 3:
     yaws = [yaw_of(tf.transform.rotation) for _, tf in mo]

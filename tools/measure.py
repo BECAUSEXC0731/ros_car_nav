@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""实测：/scan 与 /scan_ts 的频率、时间戳年龄，以及 /amcl_pose 抖动。"""
+"""测量扫描频率、时间戳年龄及定位抖动。"""
 import math
 import time
 
@@ -14,7 +14,7 @@ from geometry_msgs.msg import PoseWithCovarianceStamped
 class M(Node):
     def __init__(self):
         super().__init__('measure')
-        self.s = []      # (recv_time, stamp, n_valid)
+        self.s = []  # 接收时间、消息时间、有效束数
         self.ts = []
         self.p = []
         self.create_subscription(LaserScan, 'scan', self.cb_s, qos_profile_sensor_data)

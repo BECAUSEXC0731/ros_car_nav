@@ -1,77 +1,47 @@
-# robot_localization EKF 配置
-# ---------------------------------------------------------------------------
-# 输入：轮式里程计 /odom_cov（由 odom_cov_repub.py 转发，信平移、不信 yaw）
-#       IMU /imu_rotated（只取角速度 vyaw，做短时平滑）
-# 输出：融合后的 odom -> base_footprint TF  +  /odom/filtered 话题
-#
-# 设计要点（小车是差速底盘 + 便宜 MPU，两者单独用都不行）：
-#   - 里程计 x/y  ：不会随时间漂移，且原地旋转打滑几乎不影响它
-#   - 里程计 yaw  ：不打滑时准，但原地旋转打滑时会累积偏差
-#                   → 用 odom_cov_repub.py 把它的方差放大来降权
-#   - IMU vyaw     ：短时准、平滑，且不受轮子打滑影响
-#                   → 旋转的瞬时航向由它主导
-#   - 只用 IMU 的角速度，不用它的绝对姿态（roll/pitch/yaw）：
-#     两个"绝对航向"同时喂给 EKF 会互相拉扯，让 IMU 只出角速度最稳
-#   - 最终残差由 slam_toolbox / AMCL 的扫描匹配（map->odom）纠正
-# ---------------------------------------------------------------------------
+# 单机：只融合轮速 vx，不融合横向速度。航向由 IMU 的 z 轴角速度积分。
 ekf_node:
   ros__parameters:
     frequency: 20.0
     sensor_timeout: 0.2
-    two_d_mode: true          # 地面机器人：z / roll / pitch 及其速度一律忽略
+    two_d_mode: true
 
-    # 坐标系
+    # EKF 发布 odom → base_footprint；map → odom 由建图或定位节点发布。
     map_frame: map
     odom_frame: odom
-    base_link_frame: base_footprint   # 本车 URDF 的根是 base_footprint
+    base_link_frame: base_footprint
     world_frame: odom
 
-    publish_tf: true          # 发布 odom -> base_footprint
+    publish_tf: true
     publish_acceleration: false
-    print_diagnostics: true   # 把融合状态发到 /diagnostics，便于排查
+    print_diagnostics: true
 
-    # ===== 输入 1：轮式里程计 /odom_cov（odom_cov_repub.py 转发而来）=====
-    # 为什么不用原始 /odom：原地旋转打滑时编码器 yaw 会累积偏差，
-    # 而下位机给的协方差是全 0（等于"无限信任"）→ 旋转时航向被一路拖偏。
-    # 转发节点把 x/y 方差设小、yaw 方差设大（默认 5.0 rad^2），
-    # 于是 x/y 仍然高度可信，yaw 的瞬时值交给 IMU 的 vyaw 主导。
-    # 配置顺序: [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
+    # 不融合底盘预积分位姿，避免轮式航向误差带偏位置。
     odom0: /odom_cov
-    odom0_config: [true,  true,  false,    # x, y（平移，长期稳定）
-                   false, false, false,    # yaw：实测轮子里程计旋转方向反了、比例也错(360°只算173°)，
-                                           # 会把 EKF yaw 拖偏，故完全不采信，yaw 只靠 IMU 陀螺 vyaw
+    # 状态顺序：x/y/z、roll/pitch/yaw、vx/vy/vz、vroll/vpitch/vyaw、ax/ay/az。
+    odom0_config: [false, false, false,
                    false, false, false,
+                   true,  false, false,
                    false, false, false,
                    false, false, false]
     odom0_queue_size: 10
     odom0_nodelay: true
     odom0_differential: false
     odom0_relative: false
-    # 异常值剔除（马氏距离）：下位机位姿突跳时不让它污染滤波器
-    # 注意：只有 covariance 非 0 时才生效。改用 /odom_cov 后它才真正起作用，
-    # 因此这里恢复 robot_localization 的默认值 10.0。
-    # （原来写 2.0 是因为协方差全 0、这个阈值根本没被用上；
-    #   阈值太小会误剔正常数据，反而让滤波器断续丢测量）
-    odom0_pose_rejection_threshold: 10.0
+    odom0_pose_rejection_threshold: 10.0  # 仅对位姿测量生效，当前未融合位姿
 
-    # ===== 输入 2：IMU /imu_rotated =====
-    # 只使用 vyaw（绕 z 轴的角速度），其余全部关闭：
-    #   - roll/pitch/yaw 姿态在 two_d_mode 下本来就会被忽略
-    #   - 加速度计不使用，因此也不需要 remove_gravitational_acceleration
     imu0: /imu_rotated
     imu0_config: [false, false, false,
                   false, false, false,
                   false, false, false,
-                  false, false, true,     # vyaw
+                  false, false, true,
                   false, false, false]
     imu0_queue_size: 10
     imu0_nodelay: true
     imu0_differential: false
     imu0_relative: false
-    imu0_twist_rejection_threshold: 5.0
+    imu0_twist_rejection_threshold: 20.0  # 角速度异常值门限，过低会拒绝快速转向时的观测
 
-    # ===== 过程噪声（15x15 对角阵，决定滤波器多信任运动模型）=====
-    # 顺序: [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
+    # 过程噪声矩阵按上述 15 个状态逐行展开。
     process_noise_covariance: [0.05, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                                0.0, 0.05, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                                0.0, 0.0, 0.06, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,

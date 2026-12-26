@@ -8,7 +8,7 @@
     梯度场，对每一帧激光做爬山式位姿搜索，直接输出 map 坐标系下的绝对位姿，
     并发布 map->odom TF。移植自 jie_ware/lidar_loc（ROS1 catkin）到 ROS2 Humble。
   </description>
-  <maintainer email="xuchang@example.com">xuchang</maintainer>
+  <maintainer email="2059669376@qq.com">xuchang</maintainer>
   <license>GPL</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -22,6 +22,12 @@
   <depend>tf2_ros</depend>
   <depend>tf2_geometry_msgs</depend>
   <depend>libopencv-dev</depend>
+
+  <!-- 独立调试时可启动地图服务和 RViz。 -->
+  <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>nav2_common</exec_depend>
+  <exec_depend>rviz2</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

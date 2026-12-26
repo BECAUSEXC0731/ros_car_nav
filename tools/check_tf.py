@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""等待并打印 map->odom（最多 15 s），用于验证 lidar_loc 的 TF 输出。"""
+"""最多等待 15 秒，打印 map → odom。"""
 import math
 import sys
 import time

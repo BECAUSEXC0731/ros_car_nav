@@ -3,21 +3,23 @@
 <package format="3">
   <name>xcar_nav</name>
   <version>0.0.0</version>
-  <description>Xcar 自主导航包：基于 Nav2 + AMCL + 已保存地图的路径规划与运动控制</description>
+  <description>Xcar 自主导航包：基于 Nav2 + xcar_jiguang 纯激光定位 + 已保存地图的路径规划与运动控制</description>
   <maintainer email="2059669376@qq.com">xuchang</maintainer>
-  <license>TODO: License declaration</license>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_common</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
-  <exec_depend>nav2_amcl</exec_depend>
   <exec_depend>nav2_controller</exec_depend>
   <exec_depend>nav2_planner</exec_depend>
   <exec_depend>nav2_navfn_planner</exec_depend>
   <exec_depend>nav2_dwb_controller</exec_depend>
+  <exec_depend>nav2_mppi_controller</exec_depend>
+  <exec_depend>nav2_regulated_pure_pursuit_controller</exec_depend>
   <exec_depend>nav2_bt_navigator</exec_depend>
   <exec_depend>nav2_behaviors</exec_depend>
   <exec_depend>nav2_smoother</exec_depend>
@@ -27,9 +29,7 @@
   <exec_depend>nav2_rviz_plugins</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <exec_depend>xcar_bringup</exec_depend>
-
-  <test_depend>ament_lint_auto</test_depend>
-  <test_depend>ament_lint_common</test_depend>
+  <exec_depend>xcar_jiguang</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

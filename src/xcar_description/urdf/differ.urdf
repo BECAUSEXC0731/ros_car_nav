@@ -1,9 +1,8 @@
 <?xml version="1.0"?>
 <robot name="Xcar">
-  <!-- ========== 地面投影（不动） ========== -->
+  <!-- 车体 +x 指向红色车头标记，+y 向左。 -->
   <link name="base_footprint" />
 
-  <!-- ========== 底盘（长方体车身） ========== -->
   <link name="base_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -21,7 +20,6 @@
     <origin xyz="0.0 0.0 0.05" rpy="0 0 0" />
   </joint>
 
-  <!-- ========== 车头标记（红色，区分前后） ========== -->
   <link name="front_marker">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -39,7 +37,7 @@
     <origin xyz="0.15 0 0.02" rpy="0 0 0" />
   </joint>
 
-  <!-- ========== 左前轮 ========== -->
+  <!-- 四轮均为固定关节，不需要关节状态输入。 -->
   <link name="left_front_wheel">
     <visual>
       <origin xyz="0 0 0" rpy="1.5708 0 0" />
@@ -57,7 +55,6 @@
     <origin xyz="0.10 0.12 -0.02" rpy="0 0 0" />
   </joint>
 
-  <!-- ========== 右前轮 ========== -->
   <link name="right_front_wheel">
     <visual>
       <origin xyz="0 0 0" rpy="1.5708 0 0" />
@@ -75,7 +72,6 @@
     <origin xyz="0.10 -0.12 -0.02" rpy="0 0 0" />
   </joint>
 
-  <!-- ========== 左后轮 ========== -->
   <link name="left_rear_wheel">
     <visual>
       <origin xyz="0 0 0" rpy="1.5708 0 0" />
@@ -93,7 +89,6 @@
     <origin xyz="-0.10 0.12 -0.02" rpy="0 0 0" />
   </joint>
 
-  <!-- ========== 右后轮 ========== -->
   <link name="right_rear_wheel">
     <visual>
       <origin xyz="0 0 0" rpy="1.5708 0 0" />
@@ -111,7 +106,7 @@
     <origin xyz="-0.10 -0.12 -0.02" rpy="0 0 0" />
   </joint>
 
-  <!-- ========== MPU/IMU 惯性测量单元 ========== -->
+  <!-- imu_link 表示安装位置；imu_repub 输出使用 base_link。 -->
   <link name="imu_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -126,12 +121,10 @@
   <joint name="imu_joint" type="fixed">
     <parent link="base_link" />
     <child link="imu_link" />
-    <!-- rpy z = -35°：补偿 MPU 安装朝向偏移（-25° 顺时针调 10°）。
-         如需微调：每 5° = 0.0873 弧度 -->
     <origin xyz="0.0 0.0 0.03" rpy="0 0 -0.6109" />
   </joint>
 
-  <!-- ========== 激光雷达（在逆时针30°基础上再顺时针旋转10°） ========== -->
+  <!-- laser_link 表示雷达本体，扫描数据使用单独标定的 laser_frame。 -->
   <link name="laser_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -146,7 +139,6 @@
   <joint name="laser_joint" type="fixed">
     <parent link="base_link" />
     <child link="laser_link" />
-    <!-- 原 rpy="0 0 -1.0472"，顺时针 -10° -->
     <origin xyz="0 0 0.075" rpy="0 0 -1.2217" />
   </joint>
 
@@ -164,7 +156,6 @@
   <joint name="laser_frame_joint" type="fixed">
     <parent link="base_link" />
     <child link="laser_frame" />
-    <!-- 原 rpy="0 0 2.6179"，顺时针 -10° -->
     <origin xyz="0 0 0.075" rpy="0 0 2.4435" />
   </joint>
 </robot>

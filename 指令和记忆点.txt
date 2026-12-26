@@ -1,0 +1,126 @@
+=================================单个没有配置的========================================
+# 连接（88差速）
+docker run -it --rm -v /dev:/dev -v /dev/shm:/dev/shm --privileged --net=host registry.cn-hangzhou.aliyuncs.com/fishros/micro-ros-agent:$ROS_DISTRO udp4 --port 8888 -v6
+
+# 建图
+ros2 launch slam_pkg slam_robot.launch.py
+ros2 launch slam_pkg cartographer_2d.launch.py use_rviz:=true
+
+# 遥控小车
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+
+# 存图 
+ros2 run nav2_map_server map_saver_cli -f src/xcar_nav/maps/qinshi \
+  --ros-args -p map_subscribe_transient_local:=true
+//（带命名空间）
+ros2 run nav2_map_server map_saver_cli -f src/xcar_nav/maps/qinshi1 \
+  --ros-args -r map:=/diff/map -p map_subscribe_transient_local:=true
+# 导航
+ros2 launch xcar_nav navigation.launch.py
+ 
+
+
+========================单个调试=======================================
+
+=========================建图======================
+ros2 launch slam_pkg cartographer_2d.launch.py \
+  namespace:=diff frame_prefix:=diff/ \
+  model:=$PWD/src/xcar_description/urdf/differ.urdf \
+  ekf_params:=$PWD/src/xcar_bringup/config/diff_ekf.yaml \
+  imu_mirror_mounting:=false \
+  use_rviz:=true
+
+ros2 launch slam_pkg cartographer_2d.launch.py \
+  namespace:=mecanum frame_prefix:=mecanum/ \
+  model:=$PWD/src/xcar_description/urdf/miakenm.urdf \
+  ekf_params:=$PWD/src/xcar_bringup/config/mecanum_ekf.yaml \
+  imu_mirror_mounting:=true \
+  use_rviz:=true
+
+========================导航========================
+//diff
+ros2 launch xcar_nav navigation.launch.py \
+  namespace:=diff frame_prefix:=diff/ \
+  model:=$PWD/src/xcar_description/urdf/differ.urdf \
+  ekf_params:=$PWD/src/xcar_bringup/config/diff_ekf.yaml \
+  lidar_loc_params:=$PWD/src/xcar_jiguang/config/diff_lidar_loc.yaml \
+  params_file:=$PWD/src/xcar_nav/config/diff_nav2.yaml \
+  imu_mirror_mounting:=false \
+  map:=$PWD/src/xcar_nav/maps/shared.yaml \
+  use_rviz:=fasle
+
+
+//mc
+ros2 launch xcar_nav navigation.launch.py \
+  namespace:=mecanum frame_prefix:=mecanum/ \
+  model:=$PWD/src/xcar_description/urdf/miakenm.urdf \
+  ekf_params:=$PWD/src/xcar_bringup/config/mecanum_ekf.yaml \
+  lidar_loc_params:=$PWD/src/xcar_jiguang/config/mecanum_lidar_loc.yaml \
+  params_file:=$PWD/src/xcar_nav/config/mecanum_nav2.yaml \
+  imu_mirror_mounting:=true \
+  map:=$PWD/src/xcar_nav/maps/shared.yaml \
+  use_rviz:=fasle
+
+
+//rviz
+ros2 run rviz2 rviz2 -d src/xcar_nav/rviz/mecanum.rviz \
+  --ros-args -r __node:=rviz2_mecanum
+
+ros2 run rviz2 rviz2 -d src/xcar_nav/rviz/diff.rviz \
+  --ros-args -r __node:=rviz2_diff
+
+//键盘控制
+
+差速
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/diff/cmd_vel
+
+麦克
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/mecanum/cmd_vel
+
+
+
+
+
+
+# ================= 双车协同（diff 差速 + mecanum 麦轮） =================
+ 
+docker run -it --rm -v /dev:/dev -v /dev/shm:/dev/shm --privileged --net=host \
+  registry.cn-hangzhou.aliyuncs.com/fishros/micro-ros-agent:$ROS_DISTRO udp4 --port 8888 -v6
+
+docker run -it --rm -v /dev:/dev -v /dev/shm:/dev/shm --privileged --net=host \
+  registry.cn-hangzhou.aliyuncs.com/fishros/micro-ros-agent:$ROS_DISTRO udp4 --port 8889 -v6
+
+
+//建共享地图（只用 diff）
+
+ros2 launch slam_pkg slam_robot.launch.py \
+  namespace:=diff frame_prefix:=diff/ \
+  model:=$PWD/src/xcar_description/urdf/differ.urdf \
+  ekf_params:=$PWD/src/xcar_bringup/config/diff_ekf.yaml \
+  imu_mirror_mounting:=false
+
+//保存地图
+ros2 run nav2_map_server map_saver_cli -f src/xcar_nav/maps/shared \
+  --ros-args -p map_subscribe_transient_local:=true
+colcon build --packages-select xcar_nav
+
+//双车导航 + 安全层
+ros2 launch xcar_fleet fleet.launch.py use_rviz:=true
+
+ 
+//跟随 / 任务分配
+ros2 run xcar_fleet follow_controller.py --ros-args -p leader:=diff -p follower:=mecanum -p offset_x:=-1.0
+ros2 run xcar_fleet fleet_manager.py --ros-args -p config:=$PWD/src/xcar_fleet/config/fleet.yaml
+ros2 topic echo /fleet/status
+
+# RViz 操作（use_rviz:=true 会开 diff.rviz / mecanum.rviz 两个窗口）
+# 初始位姿：默认 set_initial_pose=false，在对应窗口点 2D Pose Estimate
+#   diff 窗口 -> /diff/initialpose；mecanum 窗口 -> /mecanum/initialpose
+# 导航目标：在对应窗口点 2D Goal Pose
+#   diff 窗口 -> /diff/goal_pose；mecanum 窗口 -> /mecanum/goal_pose
+# 卡顿时可关掉 RViz 或只开一个窗口：
+ros2 run rviz2 rviz2 -d src/xcar_nav/rviz/diff.rviz
+ros2 run rviz2 rviz2 -d src/xcar_nav/rviz/mecanum.rviz
+
+
+

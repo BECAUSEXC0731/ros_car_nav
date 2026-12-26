@@ -1,10 +1,5 @@
 #!/usr/bin/python3
-"""离线验证 xcar_jiguang/lidar_loc：用 pgm 地图做射线投射生成合成 LaserScan。
-
-- 发布 /map（transient_local）
-- 按"真值位姿" raycast 出 360 束激光，发布 /laser_sim（frame_id=laser_frame, 1°/束）
-- 真值位姿按预设轨迹运动：静止 → 原地转 0.4rad → 前进 0.6m
-"""
+"""在 PGM 地图上模拟静止、转向和前进，发布 /map 和合成扫描 /laser_sim。"""
 import math
 import sys
 
@@ -48,7 +43,7 @@ def main():
     occ = img < 100
     unknown = (img >= 200) & (img < 250)
 
-    # OccupancyGrid: 索引 = y*w+x，row 0 对应地图 y 最小处 → pgm 垂直翻转
+    # PGM 首行位于上方，OccupancyGrid 从最小 y 开始存储。
     occ_f = occ[::-1, :]
     unk_f = unknown[::-1, :]
     h, w = occ_f.shape
@@ -78,7 +73,7 @@ def main():
     scan_pub = node.create_publisher(LaserScan, '/laser_sim', 10)
     map_pub.publish(grid_msg)
 
-    # 用上下扫描的近似距离场挑一个最空旷的空闲格当起点
+    # 按上下两个方向的净空选取起点。
     free_mask = grid == 0
     BIG = 1e6
     up = np.full((h, w), BIG, dtype=np.float32)

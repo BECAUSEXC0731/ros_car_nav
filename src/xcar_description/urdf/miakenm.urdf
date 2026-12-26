@@ -1,0 +1,458 @@
+<?xml version="1.0"?>
+<robot name="Xcar">
+
+  <!-- 修改外观用 visual；更改固定关节的 origin 会改变标定后的 TF。 -->
+  <material name="body_blue"><color rgba="0.16 0.34 0.72 1.0"/></material>
+  <material name="body_dark"><color rgba="0.10 0.11 0.13 1.0"/></material>
+  <material name="plate_gray"><color rgba="0.38 0.40 0.43 1.0"/></material>
+  <material name="tire_black"><color rgba="0.03 0.03 0.03 1.0"/></material>
+  <material name="tread_dark"><color rgba="0.12 0.12 0.12 1.0"/></material>
+  <material name="rim_silver"><color rgba="0.78 0.79 0.82 1.0"/></material>
+  <material name="hub_gold"><color rgba="0.85 0.66 0.18 1.0"/></material>
+  <material name="marker_red"><color rgba="0.92 0.06 0.06 1.0"/></material>
+  <material name="marker_white"><color rgba="0.95 0.95 0.95 1.0"/></material>
+  <material name="pcb_green"><color rgba="0.04 0.42 0.16 1.0"/></material>
+  <material name="chip_black"><color rgba="0.02 0.02 0.02 1.0"/></material>
+  <material name="battery_gray"><color rgba="0.28 0.30 0.33 1.0"/></material>
+  <material name="lidar_black"><color rgba="0.04 0.04 0.04 1.0"/></material>
+  <material name="lidar_top"><color rgba="0.16 0.17 0.19 1.0"/></material>
+  <material name="window_blue"><color rgba="0.15 0.38 0.72 0.55"/></material>
+  <material name="led_red"><color rgba="1.0 0.05 0.05 1.0"/></material>
+  <material name="sensor_silver"><color rgba="0.70 0.72 0.75 1.0"/></material>
+
+  <!-- 车体 +x 指向红色车头标记，+y 向左。 -->
+  <link name="base_footprint" />
+
+  <link name="base_link">
+    <visual name="lower_chassis">
+      <origin xyz="0 0 -0.005" rpy="0 0 0" />
+      <geometry><box size="0.29 0.17 0.035" /></geometry>
+      <material name="body_blue" />
+    </visual>
+
+    <visual name="left_side_rail">
+      <origin xyz="0 0.085 0.002" rpy="0 0 0" />
+      <geometry><box size="0.30 0.012 0.022" /></geometry>
+      <material name="body_dark" />
+    </visual>
+    <visual name="right_side_rail">
+      <origin xyz="0 -0.085 0.002" rpy="0 0 0" />
+      <geometry><box size="0.30 0.012 0.022" /></geometry>
+      <material name="body_dark" />
+    </visual>
+
+    <visual name="top_plate">
+      <origin xyz="0 0 0.028" rpy="0 0 0" />
+      <geometry><box size="0.28 0.16 0.008" /></geometry>
+      <material name="plate_gray" />
+    </visual>
+
+    <visual name="standoff_fl">
+      <origin xyz="0.12 0.06 0.012" rpy="0 0 0" />
+      <geometry><cylinder length="0.02" radius="0.004" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="standoff_fr">
+      <origin xyz="0.12 -0.06 0.012" rpy="0 0 0" />
+      <geometry><cylinder length="0.02" radius="0.004" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="standoff_rl">
+      <origin xyz="-0.12 0.06 0.012" rpy="0 0 0" />
+      <geometry><cylinder length="0.02" radius="0.004" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="standoff_rr">
+      <origin xyz="-0.12 -0.06 0.012" rpy="0 0 0" />
+      <geometry><cylinder length="0.02" radius="0.004" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+
+    <visual name="motor_fl">
+      <origin xyz="0.08 0.10 -0.005" rpy="0 0 0" />
+      <geometry><box size="0.035 0.028 0.030" /></geometry>
+      <material name="body_dark" />
+    </visual>
+    <visual name="motor_fr">
+      <origin xyz="0.08 -0.10 -0.005" rpy="0 0 0" />
+      <geometry><box size="0.035 0.028 0.030" /></geometry>
+      <material name="body_dark" />
+    </visual>
+    <visual name="motor_rl">
+      <origin xyz="-0.08 0.10 -0.005" rpy="0 0 0" />
+      <geometry><box size="0.035 0.028 0.030" /></geometry>
+      <material name="body_dark" />
+    </visual>
+    <visual name="motor_rr">
+      <origin xyz="-0.08 -0.10 -0.005" rpy="0 0 0" />
+      <geometry><box size="0.035 0.028 0.030" /></geometry>
+      <material name="body_dark" />
+    </visual>
+
+    <visual name="battery">
+      <origin xyz="-0.07 0 0.041" rpy="0 0 0" />
+      <geometry><box size="0.08 0.06 0.018" /></geometry>
+      <material name="battery_gray" />
+    </visual>
+
+    <visual name="main_pcb">
+      <origin xyz="0.02 0 0.036" rpy="0 0 0" />
+      <geometry><box size="0.05 0.04 0.005" /></geometry>
+      <material name="pcb_green" />
+    </visual>
+    <visual name="main_chip">
+      <origin xyz="0.02 0.008 0.0395" rpy="0 0 0" />
+      <geometry><box size="0.012 0.012 0.003" /></geometry>
+      <material name="chip_black" />
+    </visual>
+    <visual name="usb_connector">
+      <origin xyz="0.048 0 0.038" rpy="0 0 0" />
+      <geometry><box size="0.012 0.008 0.004" /></geometry>
+      <material name="sensor_silver" />
+    </visual>
+
+    <visual name="oled_screen">
+      <origin xyz="0.075 0.035 0.0365" rpy="0 0 0" />
+      <geometry><box size="0.035 0.025 0.003" /></geometry>
+      <material name="chip_black" />
+    </visual>
+    <visual name="oled_glass">
+      <origin xyz="0.075 0.035 0.0385" rpy="0 0 0" />
+      <geometry><box size="0.028 0.018 0.001" /></geometry>
+      <material name="window_blue" />
+    </visual>
+
+    <visual name="power_led">
+      <origin xyz="-0.12 0.06 0.036" rpy="0 0 0" />
+      <geometry><box size="0.006 0.006 0.004" /></geometry>
+      <material name="led_red" />
+    </visual>
+
+    <visual name="rear_marker">
+      <origin xyz="-0.151 0 0.005" rpy="0 0 0" />
+      <geometry><box size="0.012 0.10 0.012" /></geometry>
+      <material name="marker_white" />
+    </visual>
+
+    <visual name="front_sensor_left">
+      <origin xyz="0.14 0.02 0.045" rpy="0 1.5708 0" />
+      <geometry><cylinder length="0.012" radius="0.007" /></geometry>
+      <material name="sensor_silver" />
+    </visual>
+    <visual name="front_sensor_right">
+      <origin xyz="0.14 -0.02 0.045" rpy="0 1.5708 0" />
+      <geometry><cylinder length="0.012" radius="0.007" /></geometry>
+      <material name="sensor_silver" />
+    </visual>
+  </link>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint" />
+    <child link="base_link" />
+    <origin xyz="0.0 0.0 0.05" rpy="0 0 0" />
+  </joint>
+
+  <link name="front_marker">
+    <visual name="red_bumper">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry><box size="0.030 0.080 0.020" /></geometry>
+      <material name="marker_red" />
+    </visual>
+    <visual name="white_stripe">
+      <origin xyz="0.014 0 0" rpy="0 0 0" />
+      <geometry><box size="0.004 0.080 0.021" /></geometry>
+      <material name="marker_white" />
+    </visual>
+  </link>
+  <joint name="front_marker_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="front_marker" />
+    <origin xyz="0.15 0 0.02" rpy="0 0 0" />
+  </joint>
+
+  <!-- 四轮均为固定关节，不需要关节状态输入。 -->
+  <link name="left_front_wheel">
+    <visual name="tire">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.020" radius="0.030" /></geometry>
+      <material name="tire_black" />
+    </visual>
+    <visual name="rim">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.022" radius="0.018" /></geometry>
+      <material name="rim_silver" />
+    </visual>
+    <visual name="hub">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.024" radius="0.006" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="tread_0">
+      <origin xyz="0.030 0 0" rpy="0 0 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_60">
+      <origin xyz="0.015 0 0.026" rpy="0 1.0472 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_120">
+      <origin xyz="-0.015 0 0.026" rpy="0 2.0944 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_180">
+      <origin xyz="-0.030 0 0" rpy="0 3.1416 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_240">
+      <origin xyz="-0.015 0 -0.026" rpy="0 4.1888 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_300">
+      <origin xyz="0.015 0 -0.026" rpy="0 5.2360 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+  </link>
+  <joint name="left_front_wheel_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="left_front_wheel" />
+    <origin xyz="0.10 0.12 -0.02" rpy="0 0 0" />
+  </joint>
+
+  <link name="right_front_wheel">
+    <visual name="tire">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.020" radius="0.030" /></geometry>
+      <material name="tire_black" />
+    </visual>
+    <visual name="rim">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.022" radius="0.018" /></geometry>
+      <material name="rim_silver" />
+    </visual>
+    <visual name="hub">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.024" radius="0.006" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="tread_0">
+      <origin xyz="0.030 0 0" rpy="0 0 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_60">
+      <origin xyz="0.015 0 0.026" rpy="0 1.0472 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_120">
+      <origin xyz="-0.015 0 0.026" rpy="0 2.0944 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_180">
+      <origin xyz="-0.030 0 0" rpy="0 3.1416 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_240">
+      <origin xyz="-0.015 0 -0.026" rpy="0 4.1888 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_300">
+      <origin xyz="0.015 0 -0.026" rpy="0 5.2360 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+  </link>
+  <joint name="right_front_wheel_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="right_front_wheel" />
+    <origin xyz="0.10 -0.12 -0.02" rpy="0 0 0" />
+  </joint>
+
+  <link name="left_rear_wheel">
+    <visual name="tire">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.020" radius="0.030" /></geometry>
+      <material name="tire_black" />
+    </visual>
+    <visual name="rim">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.022" radius="0.018" /></geometry>
+      <material name="rim_silver" />
+    </visual>
+    <visual name="hub">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.024" radius="0.006" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="tread_0">
+      <origin xyz="0.030 0 0" rpy="0 0 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_60">
+      <origin xyz="0.015 0 0.026" rpy="0 1.0472 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_120">
+      <origin xyz="-0.015 0 0.026" rpy="0 2.0944 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_180">
+      <origin xyz="-0.030 0 0" rpy="0 3.1416 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_240">
+      <origin xyz="-0.015 0 -0.026" rpy="0 4.1888 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_300">
+      <origin xyz="0.015 0 -0.026" rpy="0 5.2360 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+  </link>
+  <joint name="left_rear_wheel_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="left_rear_wheel" />
+    <origin xyz="-0.10 0.12 -0.02" rpy="0 0 0" />
+  </joint>
+
+  <link name="right_rear_wheel">
+    <visual name="tire">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.020" radius="0.030" /></geometry>
+      <material name="tire_black" />
+    </visual>
+    <visual name="rim">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.022" radius="0.018" /></geometry>
+      <material name="rim_silver" />
+    </visual>
+    <visual name="hub">
+      <origin xyz="0 0 0" rpy="1.5708 0 0" />
+      <geometry><cylinder length="0.024" radius="0.006" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="tread_0">
+      <origin xyz="0.030 0 0" rpy="0 0 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_60">
+      <origin xyz="0.015 0 0.026" rpy="0 1.0472 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_120">
+      <origin xyz="-0.015 0 0.026" rpy="0 2.0944 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_180">
+      <origin xyz="-0.030 0 0" rpy="0 3.1416 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_240">
+      <origin xyz="-0.015 0 -0.026" rpy="0 4.1888 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+    <visual name="tread_300">
+      <origin xyz="0.015 0 -0.026" rpy="0 5.2360 0" />
+      <geometry><box size="0.006 0.021 0.004" /></geometry>
+      <material name="tread_dark" />
+    </visual>
+  </link>
+  <joint name="right_rear_wheel_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="right_rear_wheel" />
+    <origin xyz="-0.10 -0.12 -0.02" rpy="0 0 0" />
+  </joint>
+
+  <!-- imu_link 表示安装位置；imu_repub 输出使用 base_link。 -->
+  <link name="imu_link">
+    <visual name="imu_pcb">
+      <origin xyz="0 0 0.010" rpy="0 0 0" />
+      <geometry><box size="0.024 0.018 0.003" /></geometry>
+      <material name="pcb_green" />
+    </visual>
+    <visual name="imu_chip">
+      <origin xyz="0 0 0.0125" rpy="0 0 0" />
+      <geometry><box size="0.008 0.008 0.002" /></geometry>
+      <material name="chip_black" />
+    </visual>
+    <visual name="imu_pin_left">
+      <origin xyz="-0.008 0 0.011" rpy="0 0 0" />
+      <geometry><box size="0.002 0.004 0.001" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+    <visual name="imu_pin_right">
+      <origin xyz="0.008 0 0.011" rpy="0 0 0" />
+      <geometry><box size="0.002 0.004 0.001" /></geometry>
+      <material name="hub_gold" />
+    </visual>
+  </link>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="imu_link" />
+    <origin xyz="0.0 0.0 0.03" rpy="0 0 -0.6109" />
+  </joint>
+
+  <!-- laser_link 表示雷达本体，扫描数据使用单独标定的 laser_frame。 -->
+  <link name="laser_link">
+    <visual name="lidar_stand">
+      <origin xyz="0 0 -0.0175" rpy="0 0 0" />
+      <geometry><cylinder length="0.035" radius="0.012" /></geometry>
+      <material name="lidar_black" />
+    </visual>
+    <visual name="lidar_base">
+      <origin xyz="0 0 0.002" rpy="0 0 0" />
+      <geometry><cylinder length="0.018" radius="0.030" /></geometry>
+      <material name="lidar_black" />
+    </visual>
+    <visual name="lidar_window">
+      <origin xyz="0 0 0.015" rpy="0 0 0" />
+      <geometry><cylinder length="0.008" radius="0.026" /></geometry>
+      <material name="window_blue" />
+    </visual>
+    <visual name="lidar_head">
+      <origin xyz="0 0 0.018" rpy="0 0 0" />
+      <geometry><cylinder length="0.014" radius="0.025" /></geometry>
+      <material name="lidar_top" />
+    </visual>
+    <visual name="lidar_led">
+      <origin xyz="0.020 0 0.012" rpy="0 0 0" />
+      <geometry><box size="0.004 0.004 0.002" /></geometry>
+      <material name="led_red" />
+    </visual>
+  </link>
+
+  <joint name="laser_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="laser_link" />
+    <origin xyz="0 0 0.075" rpy="0 0 2.4435" />
+  </joint>
+
+  <link name="laser_frame" />
+
+  <!-- 扫描零位已包含 π 的方向修正。 -->
+  <joint name="laser_frame_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="laser_frame" />
+    <origin xyz="0 0 0.075" rpy="0 0 2.9671" />
+  </joint>
+</robot>

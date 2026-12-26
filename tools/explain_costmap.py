@@ -1,10 +1,5 @@
 #!/usr/bin/python3
-"""判断局部代价地图里的致命格是"真实障碍"还是"残留标记"：
-
-1. 把 /scan_ts 的点按 TF 变换到 costmap 的坐标系（odom），栅格化；
-2. 与 costmap 的致命格比较：有多少致命格附近有激光点（被解释），多少没有（疑似残留）；
-3. 隔 8 s 再取一次 costmap，看这些"没被解释"的格子是否还在（残留 = 一直不动）。
-"""
+"""用当前激光检查障碍格覆盖率，8 秒后复查未覆盖的格子。"""
 import math
 import time
 
@@ -38,7 +33,7 @@ class Cmp(rclpy.node.Node):
 
 
 def raster(scan, buf, frame):
-    """把激光点变到 frame 后栅格化（返回每点对应坐标，米）"""
+    """用最新 TF 将有效激光点变换到目标坐标系，返回以米为单位的坐标。"""
     ts = buf.lookup_transform(frame, scan.header.frame_id, rclpy.time.Time())
     t = ts.transform.translation
     q = ts.transform.rotation
@@ -73,7 +68,7 @@ def main():
     rows = np.floor((py - oy) / res).astype(int)
     ok = (cols >= 0) & (cols < w) & (rows >= 0) & (rows < h)
     pts[rows[ok], cols[ok]] = True
-    # 膨胀 1 格，容忍 5cm 栅格化误差
+    # 允许一格投影误差。
     pts_d = ndimage.binary_dilation(pts, np.ones((3, 3)))
 
     explained = int((lethal & pts_d).sum())
@@ -90,7 +85,6 @@ def main():
                   f'{(ys.mean()+0.5)*res+oy:.2f}), 外接 '
                   f'{(xs.max()-xs.min()+1)*res:.2f}x{(ys.max()-ys.min()+1)*res:.2f} m')
 
-    # 8 秒后再看一次：残留块是否一动不动
     t1 = time.time()
     while time.time() - t1 < 8.0:
         rclpy.spin_once(n, timeout_sec=0.05)
@@ -98,7 +92,7 @@ def main():
     g2 = np.array(m2.data, dtype=np.int16).reshape(
         m2.info.height, m2.info.width)
     l2 = g2 >= 99
-    # 两张图尺寸/原点若不同，用平移对齐
+    # 按两次窗口原点之差对齐栅格，假设分辨率不变。
     dc = int(round((m2.info.origin.position.x - ox) / res))
     dr = int(round((m2.info.origin.position.y - oy) / res))
     same = 0

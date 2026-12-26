@@ -1,16 +1,5 @@
 #!/usr/bin/python3
-"""陀螺标度因子测量：原地转一整圈，对比陀螺积分角度 vs 真实 360°。
-
-用法：/usr/bin/python3 tools/gyro_calib.py [时长秒，默认20]
-流程：
-  1) 前 2 秒静止 —— 测陀螺零偏（你别动车）
-  2) 然后原地转【正好 360°】（顺时针或逆时针都行，转满一整圈）
-  3) 转完停稳别动，等脚本自动结束
-结束时打印：
-  - 陀螺积分角度（已扣零偏）
-  - 轮子里程计角度变化（对照）
-  - 若按真实 360° 反推的标度因子
-"""
+"""先静止 2 秒测零偏，再原地转一整圈并停稳，用 360° 反推陀螺标度因子。"""
 import math
 import sys
 import time
@@ -26,8 +15,8 @@ dur = float(sys.argv[1]) if len(sys.argv) > 1 else 20.0
 
 rclpy.init()
 n = rclpy.create_node('gyro_calib')
-gyro = []      # (t, wz) 原始 /imu 角速度
-odom_yaw = []  # (t, yaw) 轮子里程计朝向
+gyro = []
+odom_yaw = []
 
 n.create_subscription(
     Imu, 'imu',
@@ -57,17 +46,16 @@ print(f'现在请原地转【正好 360°】(一整圈)，转完停稳别动，'
 while time.time() - t0 < dur:
     rclpy.spin_once(n, timeout_sec=0.05)
 
-# 积分角速度（扣零偏）
 gyro.sort(key=lambda x: x[0])
 angle = 0.0
 for i in range(1, len(gyro)):
     dt = gyro[i][0] - gyro[i - 1][0]
-    if dt <= 0 or dt > 0.2:  # 跳过长时间断档
+    if dt <= 0 or dt > 0.2:  # 不跨采样断档积分
         continue
     angle += (gyro[i][1] - bias) * dt
 gyro_deg = angle * 180.0 / math.pi
 
-# 轮子里程计 yaw 变化（对照）
+# 轮式航向只取首尾最短角差，不累计整圈。
 if len(odom_yaw) > 1:
     dyaw = odom_yaw[-1][1] - odom_yaw[0][1]
     odom_deg = math.degrees(math.atan2(math.sin(dyaw), math.cos(dyaw)))

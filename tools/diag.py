@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""实车诊断：/scan 数据质量 + /amcl_pose 逐帧抖动。"""
+"""检查 scan 和 scan_ts 的有效束数及 amcl_pose 的逐帧变化。"""
 import math
 
 import numpy as np
@@ -28,7 +28,7 @@ class Diag(Node):
         finite = np.isfinite(r)
         inrange = finite & (r >= msg.range_min) & (r <= msg.range_max)
         zeros = np.count_nonzero(finite & (r <= 0.0))
-        # 孤立点：与左右邻居都相差超过 0.3m
+        # 相邻三束都有效时才检查孤立点。
         isolated = 0
         for i in range(1, n - 1):
             if inrange[i] and inrange[i - 1] and inrange[i + 1]:
